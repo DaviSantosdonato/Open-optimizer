@@ -1,0 +1,643 @@
+//! Palette (from the original's design tokens, light and dark) and small reusable widgets.
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind,
+    Ui, Vec2,
+};
+
+pub fn hsl(h: f32, s: f32, l: f32) -> Color32 {
+    let (s, l) = (s / 100.0, l / 100.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (h % 360.0) / 60.0;
+    let x = c * (1.0 - ((hp % 2.0) - 1.0).abs());
+    let (r, g, b) = match hp as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let f = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(f(r), f(g), f(b))
+}
+
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub dark: bool,
+    pub bg: Color32,
+    pub bg2: Color32,
+    pub sidebar: Color32,
+    pub surface: Color32,
+    pub surface_hover: Color32,
+    pub surface_active: Color32,
+    pub hero: Color32,
+    pub input: Color32,
+    pub border: Color32,
+    pub border_strong: Color32,
+    pub text: Color32,
+    pub text2: Color32,
+    pub text3: Color32,
+    pub disabled: Color32,
+    pub primary: Color32,
+    pub primary_hover: Color32,
+    pub primary_subtle: Color32,
+    pub primary_ink: Color32,
+    pub success: Color32,
+    pub success_subtle: Color32,
+    pub success_ink: Color32,
+    pub warning: Color32,
+    pub warning_subtle: Color32,
+    pub warning_ink: Color32,
+    pub danger: Color32,
+    pub danger_subtle: Color32,
+    pub danger_ink: Color32,
+    pub high: Color32,
+    pub booster: Color32,
+    pub chart3: Color32,
+    pub chart5: Color32,
+}
+
+impl Pal {
+    pub fn new(dark: bool) -> Self {
+        if dark {
+            Pal {
+                dark,
+                bg: hsl(210.0, 11.0, 7.0),
+                bg2: hsl(220.0, 12.0, 10.0),
+                sidebar: hsl(220.0, 11.0, 11.0),
+                surface: hsl(218.0, 11.0, 15.0),
+                surface_hover: hsl(218.0, 12.0, 18.0),
+                surface_active: hsl(219.0, 13.0, 22.0),
+                hero: hsl(219.0, 13.0, 22.0),
+                input: hsl(218.0, 13.0, 12.0),
+                border: hsl(217.0, 11.0, 20.0),
+                border_strong: hsl(218.0, 10.0, 30.0),
+                text: hsl(216.0, 24.0, 96.0),
+                text2: hsl(218.0, 11.0, 73.0),
+                text3: hsl(218.0, 8.0, 56.0),
+                disabled: hsl(217.0, 9.0, 40.0),
+                primary: hsl(217.0, 90.0, 61.0),
+                primary_hover: hsl(216.0, 91.0, 66.0),
+                primary_subtle: hsl(215.0, 50.0, 23.0),
+                primary_ink: hsl(217.0, 90.0, 70.0),
+                success: hsl(146.0, 58.0, 50.0),
+                success_subtle: hsl(152.0, 44.0, 16.0),
+                success_ink: hsl(146.0, 58.0, 50.0),
+                warning: hsl(39.0, 87.0, 62.0),
+                warning_subtle: hsl(36.0, 41.0, 19.0),
+                warning_ink: hsl(39.0, 87.0, 62.0),
+                danger: hsl(356.0, 83.0, 65.0),
+                danger_subtle: hsl(349.0, 30.0, 21.0),
+                danger_ink: hsl(356.0, 83.0, 72.0),
+                high: hsl(24.0, 92.0, 62.0),
+                booster: hsl(302.0, 100.0, 73.0),
+                chart3: hsl(195.0, 85.0, 55.0),
+                chart5: hsl(258.0, 78.0, 68.0),
+            }
+        } else {
+            Pal {
+                dark,
+                bg: hsl(216.0, 29.0, 97.0),
+                bg2: hsl(214.0, 24.0, 94.0),
+                sidebar: Color32::WHITE,
+                surface: Color32::WHITE,
+                surface_hover: hsl(216.0, 45.0, 98.0),
+                surface_active: hsl(219.0, 70.0, 96.0),
+                hero: Color32::WHITE,
+                input: Color32::WHITE,
+                border: hsl(217.0, 20.0, 91.0),
+                border_strong: hsl(216.0, 21.0, 82.0),
+                text: hsl(220.0, 21.0, 11.0),
+                text2: hsl(219.0, 13.0, 40.0),
+                text3: hsl(217.0, 10.0, 53.0),
+                disabled: hsl(217.0, 13.0, 68.0),
+                primary: hsl(217.0, 90.0, 61.0),
+                primary_hover: hsl(216.0, 91.0, 66.0),
+                primary_subtle: hsl(218.0, 100.0, 95.0),
+                primary_ink: hsl(217.0, 90.0, 48.0),
+                success: hsl(146.0, 58.0, 50.0),
+                success_subtle: hsl(142.0, 58.0, 94.0),
+                success_ink: hsl(146.0, 58.0, 30.0),
+                warning: hsl(39.0, 87.0, 62.0),
+                warning_subtle: hsl(41.0, 100.0, 93.0),
+                warning_ink: hsl(39.0, 87.0, 30.0),
+                danger: hsl(356.0, 83.0, 65.0),
+                danger_subtle: hsl(354.0, 83.0, 95.0),
+                danger_ink: hsl(356.0, 83.0, 43.0),
+                high: hsl(24.0, 92.0, 57.0),
+                booster: hsl(302.0, 100.0, 73.0),
+                chart3: hsl(199.0, 82.0, 45.0),
+                chart5: hsl(262.0, 58.0, 56.0),
+            }
+        }
+    }
+
+    pub fn apply(&self, ctx: &egui::Context) {
+        let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+        v.panel_fill = self.bg;
+        v.window_fill = self.surface;
+        v.extreme_bg_color = self.input;
+        v.faint_bg_color = self.bg2;
+        v.override_text_color = Some(self.text);
+        v.hyperlink_color = self.primary_ink;
+        v.selection.bg_fill = self.primary.gamma_multiply(0.45);
+        v.selection.stroke = Stroke::new(1.0, self.primary);
+        v.window_corner_radius = CornerRadius::same(16);
+        v.window_stroke = Stroke::new(1.0, self.border);
+        v.menu_corner_radius = CornerRadius::same(10);
+        let w = &mut v.widgets;
+        w.noninteractive.bg_fill = self.surface;
+        w.noninteractive.weak_bg_fill = self.surface;
+        w.noninteractive.bg_stroke = Stroke::new(1.0, self.border);
+        w.noninteractive.fg_stroke = Stroke::new(1.0, self.text2);
+        for (st, fill) in [
+            (&mut w.inactive, self.surface_hover),
+            (&mut w.hovered, self.surface_active),
+            (&mut w.active, self.surface_active),
+            (&mut w.open, self.surface_active),
+        ] {
+            st.bg_fill = fill;
+            st.weak_bg_fill = fill;
+            st.bg_stroke = Stroke::new(1.0, self.border);
+            st.fg_stroke = Stroke::new(1.0, self.text);
+            st.corner_radius = CornerRadius::same(10);
+        }
+        w.hovered.bg_stroke = Stroke::new(1.0, self.border_strong);
+        ctx.set_visuals(v);
+        ctx.global_style_mut(|s| {
+            s.spacing.item_spacing = Vec2::new(8.0, 8.0);
+            s.spacing.button_padding = Vec2::new(12.0, 6.0);
+            s.spacing.interact_size.y = 30.0;
+            s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
+            s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
+            s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(12.0));
+            s.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(26.0));
+        });
+    }
+}
+
+/// Card: 16px radius, 1px border, the original's soft card shadow.
+pub fn card<R>(ui: &mut Ui, p: &Pal, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(20))
+        .shadow(card_shadow(p))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+pub fn card_shadow(p: &Pal) -> egui::epaint::Shadow {
+    if p.dark {
+        egui::epaint::Shadow { offset: [0, 8], blur: 18, spread: 0, color: Color32::from_black_alpha(70) }
+    } else {
+        egui::epaint::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_rgba_unmultiplied(15, 23, 42, 22) }
+    }
+}
+
+pub fn card_tinted<R>(ui: &mut Ui, fill: Color32, stroke: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+fn bold_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name("bold".into()))
+}
+
+/// Page header as in the original: 24px semibold title, 13px muted subtitle, divider below.
+pub fn page_header(ui: &mut Ui, p: &Pal, title: &str, subtitle: &str) {
+    ui.add_space(2.0);
+    ui.label(RichText::new(title).font(bold_font(24.0)).color(p.text));
+    ui.add_space(2.0);
+    ui.label(RichText::new(subtitle).size(13.0).color(p.text2));
+    ui.add_space(18.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0, p.border);
+    ui.add_space(22.0);
+}
+
+/// 11px uppercase label with wide tracking ("label-micro").
+pub fn section_label(ui: &mut Ui, p: &Pal, text: &str) {
+    let spaced: String = text.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
+    ui.label(RichText::new(spaced).font(bold_font(11.0)).color(p.text3));
+}
+
+pub fn title(ui: &mut Ui, p: &Pal, text: &str) {
+    ui.label(RichText::new(text).font(bold_font(15.0)).color(p.text));
+}
+
+pub fn muted(ui: &mut Ui, p: &Pal, text: &str) -> Response {
+    ui.label(RichText::new(text).size(13.0).color(p.text2))
+}
+
+pub fn faint(ui: &mut Ui, p: &Pal, text: &str) -> Response {
+    ui.label(RichText::new(text).size(12.0).color(p.text3))
+}
+
+// ---------------------------------------------------------------- motion
+
+/// A spring like the original's framer-motion springs (stiffness/damping, mass 1).
+/// Returns the animated value; keeps repainting until it settles.
+pub fn spring(ctx: &egui::Context, id: egui::Id, target: f32, stiffness: f32, damping: f32) -> f32 {
+    let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 240.0, 1.0 / 30.0);
+    let (mut x, mut v) = ctx.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((target, 0.0));
+    // a few sub-steps keep the integration stable
+    let steps = 4;
+    let h = dt / steps as f32;
+    for _ in 0..steps {
+        let a = -stiffness * (x - target) - damping * v;
+        v += a * h;
+        x += v * h;
+    }
+    if (x - target).abs() < 0.05 && v.abs() < 0.5 {
+        x = target;
+        v = 0.0;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (x, v)));
+    x
+}
+
+/// cubic-bezier(.16,1,.3,1)-like ease-out used for the page entrance.
+pub fn ease_out_expo(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(4)
+}
+
+/// Gradient-free version of the original's `bg-gradient-primary` (action-primary).
+pub fn action_primary() -> Color32 {
+    hsl(217.0, 80.0, 48.0)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    Primary,
+    Outline,
+    Danger,
+}
+
+/// Animated button: lifts 2px on hover, brightens, glows; presses down to 97%.
+pub fn button(ui: &mut Ui, p: &Pal, text: &str, tone: Tone, enabled: bool, height: f32, pill: bool) -> Response {
+    let fg = match tone {
+        Tone::Outline => p.text,
+        _ => Color32::WHITE,
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), bold_font(13.5), fg);
+    let pad = if pill { 24.0 } else { 14.0 };
+    let size = Vec2::new(galley.size().x + pad * 2.0, height);
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.2);
+    let press = ctx.animate_bool_with_time(resp.id.with("press"), enabled && resp.is_pointer_button_down_on(), 0.08);
+    let lift = if tone == Tone::Outline { 0.0 } else { -2.0 * hov * (1.0 - press) };
+    let scale = 1.0 - 0.03 * press;
+    let r = egui::Rect::from_center_size(rect.center() + Vec2::new(0.0, lift), rect.size() * scale);
+    let radius = if pill { CornerRadius::same(255) } else { CornerRadius::same(8) };
+    let painter = ui.painter();
+    let alpha = if enabled { 1.0 } else { 0.45 };
+    match tone {
+        Tone::Primary | Tone::Danger => {
+            let base = if tone == Tone::Primary { action_primary() } else { p.danger };
+            let glow = if tone == Tone::Primary { p.primary } else { p.danger };
+            if enabled {
+                let sh = egui::epaint::Shadow { offset: [0, (6.0 + 6.0 * hov) as i8], blur: (14.0 + 10.0 * hov) as u8, spread: 0, color: glow.gamma_multiply(0.35 + 0.3 * hov) };
+                painter.add(sh.as_shape(r.shrink(4.0), radius));
+            }
+            let fill = lerp_color(base, Color32::WHITE, 0.10 * hov).gamma_multiply(alpha);
+            painter.rect_filled(r, radius, fill);
+        }
+        Tone::Outline => {
+            let fill = lerp_color(p.surface_hover, p.surface_active, hov).gamma_multiply(alpha);
+            painter.rect_filled(r, radius, fill);
+            painter.rect_stroke(r, radius, Stroke::new(1.0, lerp_color(p.border, p.border_strong, hov)), StrokeKind::Inside);
+        }
+    }
+    let gsize = galley.size();
+    painter.galley(r.center() - gsize / 2.0, galley, fg.gamma_multiply(alpha));
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Primary call-to-action (rounded, lifts on hover).
+pub fn primary_btn(ui: &mut Ui, p: &Pal, text: &str, enabled: bool) -> Response {
+    button(ui, p, text, Tone::Primary, enabled, 36.0, false)
+}
+
+/// Big pill CTA (the original's PillButton: 44px, fully rounded).
+pub fn pill_btn(ui: &mut Ui, p: &Pal, text: &str, enabled: bool) -> Response {
+    button(ui, p, text, Tone::Primary, enabled, 44.0, true)
+}
+
+pub fn ghost_btn(ui: &mut Ui, p: &Pal, text: &str, enabled: bool) -> Response {
+    button(ui, p, text, Tone::Outline, enabled, 34.0, false)
+}
+
+pub fn danger_btn(ui: &mut Ui, p: &Pal, text: &str, enabled: bool) -> Response {
+    button(ui, p, text, Tone::Danger, enabled, 34.0, false)
+}
+
+pub fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), bold_font(11.0), fg);
+    let size = galley.size() + Vec2::new(14.0, 6.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    resp
+}
+
+/// Switch as in the original: 36x20 track, 16px thumb, primary when on, 150ms.
+pub fn switch(ui: &mut Ui, p: &Pal, on: bool, enabled: bool) -> Response {
+    let size = Vec2::new(36.0, 20.0);
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let t = ui.ctx().animate_bool_with_time(resp.id, on, 0.15);
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() && enabled, 0.15);
+    let on_col = lerp_color(p.primary, p.primary_hover, hov);
+    let mut bg = lerp_color(p.surface_active, on_col, t);
+    if !enabled {
+        bg = bg.gamma_multiply(0.45);
+    }
+    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
+    ui.painter().circle_filled(Pos2::new(x, rect.center().y + 0.5), 8.0, Color32::from_black_alpha(40));
+    ui.painter().circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+pub fn progress(ui: &mut Ui, p: &Pal, frac: f32, color: Color32, height: f32) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
+    let r = (height / 2.0) as u8;
+    ui.painter().rect_filled(rect, CornerRadius::same(r), p.bg2);
+    let mut f = rect;
+    f.set_width((w * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { height } else { 0.0 }));
+    if frac > 0.0 {
+        ui.painter().rect_filled(f, CornerRadius::same(r), color);
+    }
+}
+
+/// Ring gauge with a big number in the middle.
+pub fn ring(ui: &mut Ui, p: &Pal, size: f32, frac: f32, color: Color32, big: &str, small: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let c = rect.center();
+    let r = size / 2.0 - 8.0;
+    let painter = ui.painter();
+    painter.circle_stroke(c, r, Stroke::new(10.0, p.bg2));
+    let n = 96;
+    let end = (frac.clamp(0.0, 1.0) * n as f32) as usize;
+    if end > 0 {
+        let pts: Vec<Pos2> = (0..=end)
+            .map(|i| {
+                let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / n as f32) * std::f32::consts::TAU;
+                c + Vec2::new(a.cos(), a.sin()) * r
+            })
+            .collect();
+        painter.add(Shape::line(pts, Stroke::new(10.0, color)));
+    }
+    painter.text(c - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, big, FontId::proportional(size * 0.26), p.text);
+    painter.text(c + Vec2::new(0.0, size * 0.17), Align2::CENTER_CENTER, small, FontId::proportional(12.0), p.text3);
+}
+
+/// Sparkline of values in 0..=max.
+pub fn sparkline(ui: &mut Ui, p: &Pal, values: &[f32], max: f32, color: Color32, height: f32) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(8), p.bg2);
+    if values.len() < 2 {
+        return;
+    }
+    let n = values.len();
+    let pts: Vec<Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let x = rect.left() + rect.width() * i as f32 / (n - 1) as f32;
+            let y = rect.bottom() - 4.0 - (rect.height() - 8.0) * (v / max).clamp(0.0, 1.0);
+            Pos2::new(x, y)
+        })
+        .collect();
+    let mut fill = pts.clone();
+    fill.push(Pos2::new(rect.right(), rect.bottom()));
+    fill.push(Pos2::new(rect.left(), rect.bottom()));
+    // simple vertical strips for the area (convex-safe)
+    for win in pts.windows(2) {
+        let quad = vec![win[0], win[1], Pos2::new(win[1].x, rect.bottom()), Pos2::new(win[0].x, rect.bottom())];
+        painter.add(Shape::convex_polygon(quad, color.gamma_multiply(0.18), Stroke::NONE));
+    }
+    painter.add(Shape::line(pts, Stroke::new(2.0, color)));
+}
+
+/// Radar chart for the score profile.
+pub fn radar(ui: &mut Ui, p: &Pal, size: f32, labels: &[&str], values: &[f32]) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(size + 120.0, size), Sense::hover());
+    let c = rect.center();
+    let r = size / 2.0 - 22.0;
+    let n = labels.len().max(3);
+    let painter = ui.painter();
+    let ang = |i: usize| -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / n as f32;
+    for ring in 1..=4 {
+        let rr = r * ring as f32 / 4.0;
+        let pts: Vec<Pos2> = (0..n).map(|i| c + Vec2::angled(ang(i)) * rr).collect();
+        painter.add(Shape::closed_line(pts, Stroke::new(1.0, p.border)));
+    }
+    for i in 0..n {
+        painter.line_segment([c, c + Vec2::angled(ang(i)) * r], Stroke::new(1.0, p.border));
+    }
+    let pts: Vec<Pos2> = (0..n).map(|i| c + Vec2::angled(ang(i)) * r * (values.get(i).copied().unwrap_or(0.0) / 100.0).clamp(0.05, 1.0)).collect();
+    for i in 0..n {
+        let tri = vec![c, pts[i], pts[(i + 1) % n]];
+        painter.add(Shape::convex_polygon(tri, p.primary.gamma_multiply(0.22), Stroke::NONE));
+    }
+    painter.add(Shape::closed_line(pts.clone(), Stroke::new(2.0, p.primary)));
+    for pt in &pts {
+        painter.circle_filled(*pt, 3.0, p.primary);
+    }
+    for (i, l) in labels.iter().enumerate() {
+        let pos = c + Vec2::angled(ang(i)) * (r + 14.0);
+        let align = if (pos.x - c.x).abs() < 8.0 {
+            if pos.y < c.y { Align2::CENTER_BOTTOM } else { Align2::CENTER_TOP }
+        } else if pos.x < c.x {
+            Align2::RIGHT_CENTER
+        } else {
+            Align2::LEFT_CENTER
+        };
+        painter.text(pos, align, *l, FontId::proportional(11.5), p.text2);
+    }
+}
+
+/// Square icon tile with a glyph.
+pub fn icon_tile(ui: &mut Ui, glyph: &str, fg: Color32, bg: Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same((size / 4.0) as u8), bg);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size * 0.5), fg);
+}
+
+/// Our own mark: a rounded tile with a stylised "O" and a bolt-shaped slash.
+pub fn logo(ui: &mut Ui, p: &Pal, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same((size / 3.6) as u8), p.primary);
+    let c = rect.center();
+    painter.circle_stroke(c, size * 0.27, Stroke::new(size * 0.1, Color32::WHITE));
+    let bolt = vec![
+        c + Vec2::new(size * 0.06, -size * 0.36),
+        c + Vec2::new(-size * 0.12, size * 0.04),
+        c + Vec2::new(size * 0.02, size * 0.04),
+        c + Vec2::new(-size * 0.06, size * 0.36),
+        c + Vec2::new(size * 0.14, -size * 0.06),
+        c + Vec2::new(size * 0.0, -size * 0.06),
+    ];
+    painter.add(Shape::closed_line(bolt.clone(), Stroke::new(size * 0.05, p.primary)));
+    painter.add(Shape::convex_polygon(vec![bolt[0], bolt[1], bolt[2], bolt[5]], Color32::WHITE, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![bolt[2], bolt[3], bolt[4], bolt[5]], Color32::WHITE, Stroke::NONE));
+}
+
+/// A small "number + label" tile. Laid out on its own (top-down, no wrapping), so it keeps its
+/// shape inside right-to-left rows too.
+pub fn stat_tile(ui: &mut Ui, p: &Pal, label: &str, value: &str, color: Color32) {
+    let value_g = ui.painter().layout_no_wrap(value.to_string(), FontId::new(22.0, egui::FontFamily::Name("bold".into())), color);
+    let label_g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), p.text2);
+    let w = value_g.size().x.max(label_g.size().x).max(64.0) + 28.0;
+    let h = value_g.size().y + label_g.size().y + 22.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(12), p.bg2);
+    let x = rect.left() + 14.0;
+    let y = rect.top() + 9.0;
+    let vh = value_g.size().y;
+    ui.painter().galley(Pos2::new(x, y), value_g, color);
+    ui.painter().galley(Pos2::new(x, y + vh + 2.0), label_g, p.text2);
+}
+
+pub fn fmt_bytes(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0)
+    } else if b >= 1024.0 * 1024.0 {
+        format!("{:.0} MB", b / 1024.0 / 1024.0)
+    } else if b >= 1024.0 {
+        format!("{:.0} KB", b / 1024.0)
+    } else {
+        format!("{b:.0} B")
+    }
+}
+
+pub fn search_box(ui: &mut Ui, p: &Pal, text: &mut String, hint: &str, width: f32) -> Response {
+    egui::Frame::new()
+        .fill(p.input)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("🔍").color(p.text3));
+                ui.add(
+                    egui::TextEdit::singleline(text)
+                        .hint_text(hint)
+                        .frame(egui::Frame::NONE)
+                        .desired_width(width),
+                )
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Page tabs as in the original: text tabs on a bottom border, with a 2px primary underline
+/// that slides to the selected tab on a spring (stiffness 480, damping 40).
+pub fn segmented(ui: &mut Ui, p: &Pal, current: &mut usize, labels: &[&str]) -> bool {
+    let mut changed = false;
+    let id = ui.next_auto_id().with("tabs");
+    let start = ui.cursor().min;
+    let mut rects = vec![];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (i, l) in labels.iter().enumerate() {
+            let sel = *current == i;
+            let g = ui.painter().layout_no_wrap(l.to_string(), bold_font(13.5), p.text);
+            let size = Vec2::new(g.size().x + 32.0, 38.0);
+            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && !sel, 0.15);
+            if hov > 0.0 {
+                ui.painter().rect_filled(r, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, p.primary_subtle.gamma_multiply(0.5 * hov));
+            }
+            let col = if sel { p.text } else { lerp_color(p.text2, p.text, hov) };
+            let gs = g.size();
+            ui.painter().galley(Pos2::new(r.center().x - gs.x / 2.0, r.top() + 8.0), g, col);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel {
+                *current = i;
+                changed = true;
+            }
+            rects.push(r);
+        }
+    });
+    let w = ui.available_width().max(rects.last().map(|r| r.right() - start.x).unwrap_or(0.0));
+    let base_y = rects.first().map(|r| r.bottom()).unwrap_or(start.y);
+    ui.painter().rect_filled(Rect::from_min_size(Pos2::new(start.x, base_y - 1.0), Vec2::new(w, 1.0)), 0, p.border);
+    if let Some(r) = rects.get(*current) {
+        let ctx = ui.ctx().clone();
+        let x = spring(&ctx, id.with("x"), r.left() + 4.0, 480.0, 40.0);
+        let wd = spring(&ctx, id.with("w"), r.width() - 8.0, 480.0, 40.0);
+        ui.painter().rect_filled(Rect::from_min_size(Pos2::new(x, base_y - 2.0), Vec2::new(wd, 2.0)), CornerRadius::same(1), p.primary);
+    }
+    ui.add_space(4.0);
+    changed
+}
+
+/// Filter chips (rounded-full, 12px text), the original's filter style.
+pub fn chips(ui: &mut Ui, p: &Pal, current: &mut usize, labels: &[&str]) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (i, l) in labels.iter().enumerate() {
+            let sel = *current == i;
+            let (fg, bg, st) = if sel { (p.primary_ink, p.primary_subtle, p.primary.gamma_multiply(0.6)) } else { (p.text2, Color32::TRANSPARENT, p.border) };
+            let g = ui.painter().layout_no_wrap(l.to_string(), bold_font(12.0), fg);
+            let size = g.size() + Vec2::new(26.0, 12.0);
+            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+            let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+            let rr = Rect::from_center_size(r.center(), r.size() * (1.0 - 0.03 * press));
+            ui.painter().rect_filled(rr, CornerRadius::same(255), if sel { bg } else { p.surface_hover.gamma_multiply(hov) });
+            ui.painter().rect_stroke(rr, CornerRadius::same(255), Stroke::new(1.0, st), StrokeKind::Inside);
+            let gs = g.size();
+            ui.painter().galley(rr.center() - gs / 2.0, g, fg);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel {
+                *current = i;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+pub fn draw_rect_outline(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, color), StrokeKind::Inside);
+}

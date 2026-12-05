@@ -1,0 +1,1016 @@
+//! The window: sidebar, pages, background jobs, toasts and the screenshot mode.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Sense, Stroke, Vec2};
+use serde::{Deserialize, Serialize};
+use sysinfo::{Disks, ProcessesToUpdate, System};
+
+use crate::catalog::{self, Risk, Tweak};
+use crate::engine::{self, History, Report, TState};
+use crate::pages;
+use crate::ui::{self, Pal};
+use crate::win;
+
+// ---------------------------------------------------------------- jobs
+
+pub struct Job<T> {
+    rx: Receiver<T>,
+}
+
+impl<T: Send + 'static> Job<T> {
+    pub fn spawn(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+            c.request_repaint();
+        });
+        Job { rx }
+    }
+    pub fn poll(&mut self) -> Option<T> {
+        self.rx.try_recv().ok()
+    }
+}
+
+/// Poll an optional job; returns the value once and clears the slot.
+pub fn take<T: Send + 'static>(slot: &mut Option<Job<T>>) -> Option<T> {
+    let v = slot.as_mut().and_then(|j| j.poll());
+    if v.is_some() {
+        *slot = None;
+    }
+    v
+}
+
+// ---------------------------------------------------------------- pages
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Dashboard,
+    Tweaks,
+    InputLag,
+    Apps,
+    Games,
+    Memory,
+    Processes,
+    Cleanup,
+    Drivers,
+    Hardware,
+    Debloat,
+    Updates,
+    Network,
+    Personalize,
+    Settings,
+}
+
+const NAV_OPT: &[(Page, &str, &str)] = &[
+    (Page::Tweaks, "🚀", "FPS Boost"),
+    (Page::InputLag, "🖱", "Input Lag"),
+    (Page::Games, "🎮", "Game Boost"),
+    (Page::Apps, "▦", "Apps"),
+    (Page::Memory, "▤", "Memória"),
+    (Page::Network, "🌐", "Rede"),
+    (Page::Hardware, "🖥", "BIOS"),
+];
+const NAV_SYS: &[(Page, &str, &str)] = &[
+    (Page::Cleanup, "🗑", "Limpeza"),
+    (Page::Debloat, "✂", "Debloat"),
+    (Page::Updates, "⟳", "Atualizações"),
+    (Page::Processes, "⚙", "Processos"),
+    (Page::Personalize, "🎨", "Personalização"),
+];
+
+// ---------------------------------------------------------------- settings
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Settings {
+    /// 0 sistema, 1 claro, 2 escuro
+    pub theme: usize,
+    pub restore_point: bool,
+    pub flush_dns_after: bool,
+    pub renew_ip_after: bool,
+    pub ignored_software: Vec<String>,
+    pub ignored_drivers: Vec<String>,
+    pub vibrance_level: u32,
+    pub vibrance_on: bool,
+    pub custom_games: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: 2,
+            restore_point: true,
+            flush_dns_after: true,
+            renew_ip_after: false,
+            ignored_software: vec![],
+            ignored_drivers: vec![],
+            vibrance_level: 1,
+            vibrance_on: false,
+            custom_games: vec![],
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> std::path::PathBuf {
+        engine::data_dir().join("settings.json")
+    }
+    pub fn load() -> Self {
+        std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), s);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- live system data
+
+pub struct Live {
+    pub sys: System,
+    pub disks: Disks,
+    pub cpu: VecDeque<f32>,
+    pub mem: VecDeque<f32>,
+    pub ping: VecDeque<f32>,
+    pub ping_rx: Receiver<Option<f32>>,
+    last: f64,
+    last_procs: f64,
+    pub freed_session: u64,
+}
+
+impl Live {
+    fn new(ctx: &egui::Context) -> Self {
+        let mut sys = System::new().expect("sysinfo");
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        std::thread::spawn(move || loop {
+            let v = ping_once("1.1.1.1");
+            if tx.send(v).is_err() {
+                break;
+            }
+            c.request_repaint();
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        });
+        Live {
+            sys,
+            disks: Disks::new_with_refreshed_list().expect("sysinfo"),
+            cpu: VecDeque::new(),
+            mem: VecDeque::new(),
+            ping: VecDeque::new(),
+            ping_rx: rx,
+            last: -10.0,
+            last_procs: -10.0,
+            freed_session: 0,
+        }
+    }
+
+    fn tick(&mut self, now: f64, want_procs: bool) {
+        while let Ok(v) = self.ping_rx.try_recv() {
+            if let Some(ms) = v {
+                push(&mut self.ping, ms, 40);
+            }
+        }
+        if now - self.last >= 1.0 {
+            self.last = now;
+            self.sys.refresh_memory();
+            push(&mut self.cpu, win::cpu_percent(), 60);
+            let pct = self.mem_pct();
+            push(&mut self.mem, pct, 60);
+        }
+        if want_procs && now - self.last_procs >= 2.5 {
+            self.last_procs = now;
+            self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        }
+    }
+
+    pub fn mem_pct(&self) -> f32 {
+        let t = self.sys.total_memory().max(1);
+        (self.sys.used_memory() as f64 / t as f64 * 100.0) as f32
+    }
+
+    pub fn refresh_procs_now(&mut self) {
+        self.sys.refresh_processes(ProcessesToUpdate::All, true);
+    }
+
+    pub fn system_disk(&self) -> Option<(u64, u64)> {
+        let sysdrive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        self.disks
+            .iter()
+            .find(|d| d.mount_point().to_string_lossy().to_uppercase().starts_with(&sysdrive.to_uppercase()))
+            .or_else(|| self.disks.first())
+            .map(|d| (d.total_space(), d.available_space()))
+    }
+}
+
+fn push(q: &mut VecDeque<f32>, v: f32, cap: usize) {
+    q.push_back(v);
+    while q.len() > cap {
+        q.pop_front();
+    }
+}
+
+pub fn ping_once(host: &str) -> Option<f32> {
+    let out = win::cmd("ping.exe", &["-n", "1", "-w", "1500", host]).ok()?;
+    for line in out.lines() {
+        if line.contains("TTL") || line.contains("ttl") {
+            // "tempo=12ms", "time=12ms", "tempo<1ms"
+            for key in ["=", "<"] {
+                for part in line.split_whitespace() {
+                    if let Some(i) = part.find(key) {
+                        let rest = &part[i + 1..];
+                        if let Some(ms) = rest.strip_suffix("ms") {
+                            if let Ok(v) = ms.trim().parse::<f32>() {
+                                return Some(if key == "<" { 0.5 } else { v });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------- static system info
+
+#[derive(Clone, Default)]
+pub struct SysInfo {
+    pub os: String,
+    pub build: String,
+    pub cpu: String,
+    pub cores: usize,
+    pub threads: usize,
+    pub ram: u64,
+    pub gpu: String,
+    pub gpu_driver: String,
+    pub vram: u64,
+    pub host: String,
+}
+
+fn read_sysinfo(sys: &System) -> SysInfo {
+    use crate::catalog::Hive;
+    let nt = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let mut os = win::reg_string(Hive::Hklm, nt, "ProductName").unwrap_or_else(|| "Windows".into());
+    let build: u32 = win::reg_string(Hive::Hklm, nt, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0);
+    if build >= 22000 {
+        os = os.replace("Windows 10", "Windows 11");
+    }
+    let disp = win::reg_string(Hive::Hklm, nt, "DisplayVersion").unwrap_or_default();
+    let cpu = sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
+    SysInfo {
+        os,
+        build: format!("{disp} (build {build})"),
+        cpu: if cpu.is_empty() {
+            win::reg_string(Hive::Hklm, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default()
+        } else {
+            cpu
+        },
+        cores: System::physical_core_count().ok().unwrap_or(0),
+        threads: sys.cpus().len(),
+        ram: sys.total_memory(),
+        host: System::host_name().unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+// ---------------------------------------------------------------- tweak jobs
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TweakAction {
+    Apply,
+    Revert,
+}
+
+pub struct TweakDone {
+    pub action: TweakAction,
+    pub report: Report,
+    pub history: History,
+    pub statuses: HashMap<String, TState>,
+}
+
+pub struct Toast {
+    pub text: String,
+    pub ok: bool,
+    pub until: f64,
+}
+
+pub enum Modal {
+    /// Confirm applying several tweaks at once.
+    ConfirmApplyAll { ids: Vec<String>, skipped: usize, title: String },
+    /// Result of a batch apply/revert.
+    Result { title: String, lines: Vec<String> },
+    Confirm { title: String, body: String, action: String, kind: ConfirmKind },
+}
+
+#[derive(Clone)]
+pub enum ConfirmKind {
+    RevertEverything,
+    KillProcess(Vec<u32>, String),
+    RemoveBloat(Vec<String>),
+    Clean(Vec<String>),
+    ComponentCleanup,
+    RemoveGhosts(Vec<String>),
+    DriverChanges,
+    UpdateSoftware(Vec<String>),
+    RemoveEmptyFolders,
+}
+
+// ---------------------------------------------------------------- app
+
+pub struct App {
+    pub pal: Pal,
+    pub settings: Settings,
+    pub page: Page,
+    pub tweaks: Vec<Tweak>,
+    pub statuses: HashMap<String, TState>,
+    pub history: History,
+    pub tweak_job: Option<Job<TweakDone>>,
+    pub busy: HashSet<String>,
+    pub toast: Option<Toast>,
+    pub modal: Option<Modal>,
+    pub admin: bool,
+    pub live: Live,
+    pub info: SysInfo,
+    gpu_job: Option<Job<(String, String, u64)>>,
+    pub dash: pages::dashboard::State,
+    pub tw: pages::tweaks::State,
+    pub mem: pages::memory::State,
+    pub procs: pages::processes::State,
+    pub clean: pages::cleanup::State,
+    pub net: pages::network::State,
+    pub apps: pages::apps::State,
+    pub games: pages::games::State,
+    pub drivers: pages::drivers::State,
+    pub hw: pages::hardware::State,
+    pub debloat: pages::debloat::State,
+    pub upd: pages::updates::State,
+    pub pers: pages::personalize::State,
+    pub set: pages::settings::State,
+    screenshot: Option<String>,
+    shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+    shot_requested: bool,
+    frames: u64,
+    theme_applied: Option<bool>,
+    nav_active_rect: Option<egui::Rect>,
+    nav_hover_active: f32,
+    nav_h: f32,
+    pub page_changed_at: f64,
+    last_page: Page,
+    /// When each optimization was last applied (for the green pulse).
+    pub just_applied: HashMap<String, f64>,
+    /// Applied this session and waiting for a restart / new login.
+    pub restart_pending: HashSet<String>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
+        install_fonts(&cc.egui_ctx);
+        let settings = Settings::load();
+        let tweaks = catalog::all();
+        let history = History::load();
+        let statuses = engine::statuses(&tweaks, &history);
+        let mut live = Live::new(&cc.egui_ctx);
+        live.sys.refresh_cpu_all();
+        let info = read_sysinfo(&live.sys);
+        let gpu_job = Some(Job::spawn(&cc.egui_ctx, || {
+            let out = win::ps("Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI*' } | Sort-Object AdapterRAM -Descending | Select-Object -First 1 | ForEach-Object { \"$($_.Name)|$($_.DriverVersion)|$($_.AdapterRAM)\" }").unwrap_or_default();
+            let mut it = out.trim().split('|');
+            (
+                it.next().unwrap_or("").to_string(),
+                it.next().unwrap_or("").to_string(),
+                it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0),
+            )
+        }));
+        let dark = settings.theme != 1;
+        let mut app = App {
+            pal: Pal::new(dark),
+            settings,
+            page: Page::Dashboard,
+            tweaks,
+            statuses,
+            history,
+            tweak_job: None,
+            busy: HashSet::new(),
+            toast: None,
+            modal: None,
+            admin: win::is_admin(),
+            live,
+            info,
+            gpu_job,
+            dash: Default::default(),
+            tw: Default::default(),
+            mem: Default::default(),
+            procs: Default::default(),
+            clean: Default::default(),
+            net: Default::default(),
+            apps: Default::default(),
+            games: Default::default(),
+            drivers: Default::default(),
+            hw: Default::default(),
+            debloat: Default::default(),
+            upd: Default::default(),
+            pers: Default::default(),
+            set: Default::default(),
+            screenshot,
+            shot: Arc::new(Mutex::new(None)),
+            shot_requested: false,
+            frames: 0,
+            theme_applied: None,
+            nav_active_rect: None,
+            nav_hover_active: 0.0,
+            nav_h: 40.0,
+            page_changed_at: 0.0,
+            last_page: Page::Dashboard,
+            just_applied: HashMap::new(),
+            restart_pending: HashSet::new(),
+        };
+        app.apply_theme(&cc.egui_ctx);
+        // Developer aid: OO_PAGE=tweaks opens a given page (used for checking screenshots).
+        if let Ok(pg) = std::env::var("OO_PAGE") {
+            app.page = match pg.as_str() {
+                "tweaks" => Page::Tweaks,
+                "inputlag" => Page::InputLag,
+                "debloat" => Page::Debloat,
+                "personalize" => Page::Personalize,
+                "cleanup" => Page::Cleanup,
+                "network" => Page::Network,
+                "settings" => Page::Settings,
+                _ => Page::Dashboard,
+            };
+            if let Ok(open) = std::env::var("OO_OPEN") {
+                app.tw.open = Some(open);
+            }
+        }
+        app
+    }
+
+    pub fn apply_theme(&mut self, ctx: &egui::Context) {
+        let dark = match self.settings.theme {
+            1 => false,
+            2 => true,
+            _ => !matches!(ctx.system_theme(), Some(egui::Theme::Light)),
+        };
+        if self.theme_applied != Some(dark) {
+            self.pal = Pal::new(dark);
+            self.pal.apply(ctx);
+            self.theme_applied = Some(dark);
+        }
+    }
+
+    pub fn now(ctx: &egui::Context) -> f64 {
+        ctx.input(|i| i.time)
+    }
+
+    pub fn toast(&mut self, ctx: &egui::Context, text: impl Into<String>, ok: bool) {
+        self.toast = Some(Toast { text: text.into(), ok, until: Self::now(ctx) + 4.5 });
+    }
+
+    pub fn tweak(&self, id: &str) -> Option<&Tweak> {
+        self.tweaks.iter().find(|t| t.id == id)
+    }
+
+    pub fn is_applied(&self, id: &str) -> bool {
+        matches!(self.statuses.get(id), Some(TState::Applied))
+    }
+
+    pub fn is_supported(&self, id: &str) -> bool {
+        !matches!(self.statuses.get(id), Some(TState::Unsupported(_)))
+    }
+
+    pub fn tweak_busy(&self) -> bool {
+        self.tweak_job.is_some()
+    }
+
+    pub fn start_tweaks(&mut self, ctx: &egui::Context, ids: Vec<String>, action: TweakAction) {
+        if self.tweak_job.is_some() || ids.is_empty() {
+            return;
+        }
+        self.busy = ids.iter().cloned().collect();
+        let tweaks = self.tweaks.clone();
+        let rp = self.settings.restore_point;
+        self.tweak_job = Some(Job::spawn(ctx, move || {
+            let mut hist = History::load();
+            let report = match action {
+                TweakAction::Apply => engine::apply(&tweaks, &ids, &mut hist, rp),
+                TweakAction::Revert => engine::revert(&tweaks, &ids, &mut hist),
+            };
+            let statuses = engine::statuses(&tweaks, &hist);
+            TweakDone { action, report, history: hist, statuses }
+        }));
+    }
+
+    pub fn refresh_statuses(&mut self) {
+        self.history = History::load();
+        self.statuses = engine::statuses(&self.tweaks, &self.history);
+    }
+
+    fn finish_tweaks(&mut self, ctx: &egui::Context, d: TweakDone) {
+        let n_batch = self.busy.len();
+        self.busy.clear();
+        self.history = d.history;
+        self.statuses = d.statuses;
+        let r = d.report;
+        let now = Self::now(ctx);
+        for id in &r.applied {
+            let restart = self.tweak(id).map(|t| t.restart != crate::catalog::Restart::None).unwrap_or(false);
+            if d.action == TweakAction::Apply {
+                self.just_applied.insert(id.clone(), now);
+                if restart {
+                    self.restart_pending.insert(id.clone());
+                }
+            } else {
+                self.restart_pending.remove(id);
+            }
+        }
+        let verb = if d.action == TweakAction::Apply { "aplicado(s)" } else { "revertido(s)" };
+        let mut lines = vec![];
+        if !r.applied.is_empty() {
+            lines.push(format!("{} ajuste(s) {verb} e confirmado(s). Reversível pelo Histórico.", r.applied.len()));
+        }
+        if !r.already.is_empty() {
+            lines.push(format!("{} já estava(m) otimizado(s).", r.already.len()));
+        }
+        if r.reboot > 0 {
+            lines.push(format!("{} só vale(m) depois de reiniciar o Windows.", r.reboot));
+        }
+        if r.logon > 0 {
+            lines.push(format!("{} só vale(m) depois de sair da conta e entrar de novo.", r.logon));
+        }
+        if let Some(Err(e)) = &r.restore_point {
+            lines.push(format!("Ponto de restauração não criado: {e}"));
+        }
+        for (id, e) in &r.failed {
+            let name = self.tweak(id).map(|t| t.title).unwrap_or(id);
+            lines.push(format!("✖ {name}: {e}"));
+        }
+        if n_batch > 1 {
+            let title = if d.action == TweakAction::Apply { "Pronto" } else { "Revertido" };
+            self.modal = Some(Modal::Result { title: title.into(), lines });
+        } else if let Some((id, e)) = r.failed.first() {
+            let name = self.tweak(id).map(|t| t.title).unwrap_or(id).to_string();
+            self.toast(ctx, format!("{name}: {e}"), false);
+        } else if !r.applied.is_empty() {
+            let mut msg = if d.action == TweakAction::Apply { "Ajuste aplicado.".to_string() } else { "Ajuste revertido.".to_string() };
+            if r.reboot > 0 {
+                msg.push_str(" Requer reinicialização.");
+            } else if r.logon > 0 {
+                msg.push_str(" Requer novo login.");
+            }
+            self.toast(ctx, msg, true);
+        }
+    }
+
+    /// Ids of tweaks in these categories that are supported and not applied yet.
+    pub fn pending_in(&self, cats: &[&str], low_risk_only: bool) -> Vec<String> {
+        self.tweaks
+            .iter()
+            .filter(|t| cats.contains(&t.cat))
+            .filter(|t| !low_risk_only || t.risk == Risk::Low)
+            .filter(|t| matches!(self.statuses.get(t.id), Some(TState::NotApplied)))
+            .map(|t| t.id.to_string())
+            .collect()
+    }
+
+    pub fn count_in(&self, cats: &[&str]) -> (usize, usize) {
+        let ts: Vec<&Tweak> = self.tweaks.iter().filter(|t| cats.contains(&t.cat) && self.is_supported(t.id)).collect();
+        let applied = ts.iter().filter(|t| self.is_applied(t.id)).count();
+        (applied, ts.len())
+    }
+
+    // ------------------------------------------------------------ chrome
+
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        // the original's sidebar is a floating rounded panel
+        egui::Frame::new()
+            .fill(p.sidebar)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(CornerRadius::same(20))
+            .inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 8 })
+            .shadow(ui::card_shadow(&p))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(ui.available_height());
+                let pill_slot = ui.painter().add(egui::Shape::Noop);
+                self.nav_active_rect = None;
+                ui.horizontal(|ui| {
+                    ui.set_height(64.0);
+                    ui.add_space(7.0);
+                    ui::logo(ui, &p, 38.0);
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("Open Optimizer").size(17.0).family(bold()).color(p.text));
+                        ui.label(RichText::new("TODAS AS OPÇÕES LIVRES").size(10.5).family(bold()).color(p.text2));
+                    });
+                });
+                ui.spacing_mut().item_spacing.y = 4.0;
+                // Configurações and the status line get their own reserved strip at the bottom,
+                // so the list above can never run into them.
+                egui::Panel::bottom("nav-bottom")
+                    .frame(egui::Frame::NONE)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let w = ui.available_width();
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 9.0), Sense::hover());
+                        ui.painter().rect_filled(egui::Rect::from_min_size(r.left_center() + Vec2::new(8.0, 0.0), Vec2::new(w - 16.0, 1.0)), 0, p.border_strong);
+                        let h = self.nav_h;
+                        self.nav_item_h(ui, Page::Settings, "⚙", "Configurações", h);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            let (t, c) = if self.admin { ("● Administrador", p.success_ink) } else { ("● Modo limitado", p.warning_ink) };
+                            ui.label(RichText::new(t).size(11.5).family(bold()).color(c));
+                        });
+                    });
+                // Item height follows the space left, like the original (clamp(28px, 4.7vh, 42px)).
+                let avail = ui.available_height();
+                let labels = 2.0 * (8.0 + 20.0 + 4.0);
+                let n_items = (1 + NAV_OPT.len() + NAV_SYS.len()) as f32;
+                self.nav_h = ((avail - labels - 6.0) / n_items - 4.0).clamp(26.0, 42.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("nav-scroll")
+                    .max_height(avail)
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        self.nav_item(ui, Page::Dashboard, "⌂", "Dashboard");
+                        for (label, items) in [("Otimização", NAV_OPT), ("Sistema", NAV_SYS)] {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(15.0);
+                                ui.label(RichText::new(label.to_uppercase()).size(11.0).family(bold()).color(p.text3));
+                            });
+                            for (pg, ic, l) in items {
+                                self.nav_item(ui, *pg, ic, l);
+                            }
+                        }
+                    });
+                // active pill: gradient-primary with glow, sliding on a spring (stiffness 400, damping 34)
+                if let Some(target) = self.nav_active_rect {
+                    let ctx = ui.ctx().clone();
+                    let y = ui::spring(&ctx, egui::Id::new("nav-pill-y"), target.top(), 400.0, 34.0);
+                    let r = egui::Rect::from_min_size(egui::pos2(target.left(), y), target.size());
+                    let hov = self.nav_hover_active;
+                    let glow = egui::epaint::Shadow { offset: [0, 6], blur: 16, spread: 0, color: p.primary.gamma_multiply(0.38 + 0.2 * hov) };
+                    let fill = ui::lerp_color(ui::action_primary(), Color32::WHITE, 0.10 * hov);
+                    ui.painter().set(
+                        pill_slot,
+                        egui::Shape::Vec(vec![
+                            egui::Shape::from(glow.as_shape(r.shrink(3.0), CornerRadius::same(12))),
+                            egui::Shape::rect_filled(r, CornerRadius::same(12), fill),
+                        ]),
+                    );
+                }
+            });
+    }
+
+    /// Slim banner above every page when we can't change system-wide settings.
+    fn admin_banner(&mut self, ui: &mut egui::Ui) {
+        if self.admin {
+            return;
+        }
+        let p = self.pal;
+        egui::Frame::new()
+            .fill(p.warning_subtle)
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(14, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Modo limitado").family(bold()).color(p.warning_ink));
+                    ui.label(RichText::new("Ajustes do sistema (HKLM, serviços, drivers) precisam de administrador.").size(13.0).color(p.text2));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui::ghost_btn(ui, &p, "Abrir como administrador", true).clicked() {
+                            win::relaunch_as_admin();
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                });
+            });
+        ui.add_space(10.0);
+    }
+
+    fn nav_item(&mut self, ui: &mut egui::Ui, page: Page, icon: &str, label: &str) {
+        let h = self.nav_h;
+        self.nav_item_h(ui, page, icon, label, h);
+    }
+
+    fn nav_item_h(&mut self, ui: &mut egui::Ui, page: Page, icon: &str, label: &str, item_h: f32) {
+        let p = self.pal;
+        let sel = self.page == page;
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, item_h), Sense::click());
+        let ctx = ui.ctx().clone();
+        let hov = ctx.animate_bool_with_time(resp.id, resp.hovered() && !sel, 0.15);
+        if sel {
+            self.nav_active_rect = Some(rect);
+            self.nav_hover_active = ctx.animate_bool_with_time(resp.id.with("a"), resp.hovered(), 0.2);
+        } else if hov > 0.0 {
+            ui.painter().rect_filled(rect, CornerRadius::same(12), p.primary.gamma_multiply(0.10 * hov));
+        }
+        let fg = if sel { Color32::WHITE } else { ui::lerp_color(p.text2, p.primary_ink, hov) };
+        ui.painter().text(rect.left_center() + Vec2::new(24.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(17.0), fg);
+        ui.painter().text(rect.left_center() + Vec2::new(45.0, 0.0), egui::Align2::LEFT_CENTER, label, FontId::new(14.0, bold()), fg);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel {
+            self.page = page;
+            self.page_changed_at = ctx.input(|i| i.time);
+        }
+    }
+
+    fn draw_toast(&mut self, ctx: &egui::Context) {
+        let now = Self::now(ctx);
+        let Some(t) = &self.toast else { return };
+        if now > t.until {
+            self.toast = None;
+            return;
+        }
+        let p = self.pal;
+        let (text, ok) = (t.text.clone(), t.ok);
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(110.0, -24.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(p.hero)
+                    .stroke(Stroke::new(1.0, if ok { p.success } else { p.danger }))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(520.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(if ok { "✔" } else { "⚠" }).color(if ok { p.success } else { p.danger }));
+                            ui.label(RichText::new(text).color(p.text));
+                        });
+                    });
+            });
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+
+    fn draw_modal(&mut self, ctx: &egui::Context) {
+        let Some(m) = self.modal.take() else { return };
+        let p = self.pal;
+        let mut keep = true;
+        let mut confirmed: Option<Modal> = None;
+        let resp = egui::Modal::new(egui::Id::unique("modal")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            match &m {
+                Modal::ConfirmApplyAll { ids, skipped, title } => {
+                    ui.label(RichText::new(title).size(19.0).family(bold()));
+                    ui.add_space(6.0);
+                    ui::muted(ui, &p, &format!("Vamos aplicar {} ajuste(s) classificados como sem risco.", ids.len()));
+                    if *skipped > 0 {
+                        ui::faint(ui, &p, &format!("{skipped} ajuste(s) ficam de fora por terem um trade-off (risco médio ou alto). Aplique esses um a um na lista, lendo o aviso de cada um."));
+                    }
+                    ui::faint(ui, &p, "Cada valor é salvo antes de ser trocado, então dá para reverter tudo pelo Histórico.");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui::primary_btn(ui, &p, &format!("Aplicar os {}", ids.len()), true).clicked() {
+                            confirmed = Some(Modal::ConfirmApplyAll { ids: ids.clone(), skipped: *skipped, title: title.clone() });
+                            keep = false;
+                        }
+                        if ui::ghost_btn(ui, &p, "Cancelar", true).clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Modal::Result { title, lines } => {
+                    ui.label(RichText::new(title).size(19.0).family(bold()));
+                    ui.add_space(6.0);
+                    for l in lines {
+                        ui::muted(ui, &p, l);
+                    }
+                    if lines.is_empty() {
+                        ui::muted(ui, &p, "Nada a fazer: tudo já estava aplicado.");
+                    }
+                    ui.add_space(10.0);
+                    if ui::primary_btn(ui, &p, "Fechar", true).clicked() {
+                        keep = false;
+                    }
+                }
+                Modal::Confirm { title, body, action, kind } => {
+                    ui.label(RichText::new(title).size(19.0).family(bold()));
+                    ui.add_space(6.0);
+                    ui::muted(ui, &p, body);
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui::danger_btn(ui, &p, action, true).clicked() {
+                            confirmed = Some(Modal::Confirm { title: title.clone(), body: body.clone(), action: action.clone(), kind: kind.clone() });
+                            keep = false;
+                        }
+                        if ui::ghost_btn(ui, &p, "Cancelar", true).clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+            }
+        });
+        if resp.should_close() && !matches!(m, Modal::Result { .. }) {
+            keep = false;
+        }
+        if keep {
+            self.modal = Some(m);
+        }
+        match confirmed {
+            Some(Modal::ConfirmApplyAll { ids, .. }) => self.start_tweaks(ctx, ids, TweakAction::Apply),
+            Some(Modal::Confirm { kind, .. }) => self.run_confirmed(ctx, kind),
+            _ => {}
+        }
+    }
+
+    fn run_confirmed(&mut self, ctx: &egui::Context, kind: ConfirmKind) {
+        match kind {
+            ConfirmKind::RevertEverything => pages::settings::revert_everything(self, ctx),
+            ConfirmKind::KillProcess(pids, name) => pages::processes::kill(self, ctx, &pids, &name),
+            ConfirmKind::RemoveBloat(pkgs) => pages::debloat::remove(self, ctx, pkgs),
+            ConfirmKind::Clean(ids) => pages::cleanup::clean(self, ctx, ids),
+            ConfirmKind::ComponentCleanup => pages::cleanup::components(self, ctx),
+            ConfirmKind::RemoveGhosts(ids) => pages::cleanup::remove_ghosts(self, ctx, ids),
+            ConfirmKind::DriverChanges => pages::drivers::apply(self, ctx),
+            ConfirmKind::UpdateSoftware(ids) => pages::updates::update(self, ctx, ids),
+            ConfirmKind::RemoveEmptyFolders => pages::cleanup::remove_empty(self, ctx),
+        }
+    }
+
+    fn screenshot_logic(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.screenshot.clone() else { return };
+        ctx.request_repaint();
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        self.frames += 1;
+        if std::env::var_os("OO_DEBUG").is_some() && self.frames % 30 == 0 {
+            eprintln!("frame {} at {:.1}s", self.frames, ctx.input(|i| i.time));
+        }
+        // ~120 frames, or a few seconds when the window is covered and frames come slowly.
+        let t = ctx.input(|i| i.time);
+        if (self.frames >= 120 || t >= 6.0) && !self.shot_requested {
+            self.shot_requested = true;
+            let slot = self.shot.clone();
+            let c = ctx.clone();
+            ctx.request_screenshot(move |img| {
+                *slot.lock().unwrap() = Some(img);
+                c.request_repaint();
+            });
+        }
+        let img = self.shot.lock().unwrap().take();
+        if let Some(img) = img {
+            let [w, h] = img.resolution();
+            let mut buf = Vec::with_capacity(w * h * 4);
+            for px in img.pixels() {
+                buf.extend_from_slice(&px.to_srgba_unmultiplied());
+            }
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = save_png(&path, w as u32, h as u32, &buf) {
+                eprintln!("screenshot: {e}");
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if self.frames > 2000 || t > 90.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Runs even while the window is covered, so the screenshot mode keeps going there.
+        self.screenshot_logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.apply_theme(&ctx);
+        if self.page != self.last_page {
+            self.last_page = self.page;
+            self.page_changed_at = Self::now(&ctx);
+        }
+        let now = Self::now(&ctx);
+        let want_procs = matches!(self.page, Page::Processes | Page::Memory);
+        self.live.tick(now, want_procs);
+        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+
+        if let Some(d) = take(&mut self.tweak_job) {
+            self.finish_tweaks(&ctx, d);
+        }
+        if let Some((g, d, v)) = take(&mut self.gpu_job) {
+            self.info.gpu = g;
+            self.info.gpu_driver = d;
+            self.info.vram = v;
+        }
+        pages::poll_all(self, &ctx);
+
+        let p = self.pal;
+        egui::Panel::left("sidebar")
+            .exact_size(252.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 10, right: 2, top: 10, bottom: 10 }))
+            .show(ui, |ui| self.sidebar(ui));
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 30, right: 30, top: 20, bottom: 10 }))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(format!("{:?}", self.page))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        // keep clear of the scroll bar on the right
+                        let w = (ui.available_width() - 16.0).min(1180.0);
+                        ui.set_max_width(w);
+                        // page entrance like the original's "page-stage-rise": fade in and rise 20px over 0.7s
+                        let t = ((Self::now(&ctx) - self.page_changed_at) / 0.7).clamp(0.0, 1.0) as f32;
+                        let e = ui::ease_out_expo(t);
+                        if t < 1.0 {
+                            ctx.request_repaint();
+                        }
+                        ui.multiply_opacity(e.max(0.02));
+                        ui.add_space(20.0 * (1.0 - e));
+                        self.admin_banner(ui);
+                        match self.page {
+                            Page::Dashboard => pages::dashboard::show(self, ui),
+                            Page::Tweaks => pages::tweaks::show(self, ui),
+                            Page::InputLag => pages::inputlag::show(self, ui),
+                            Page::Apps => pages::apps::show(self, ui),
+                            Page::Games => pages::games::show(self, ui),
+                            Page::Memory => pages::memory::show(self, ui),
+                            Page::Processes => pages::processes::show(self, ui),
+                            Page::Cleanup => pages::cleanup::show(self, ui),
+                            Page::Drivers => pages::drivers::show(self, ui),
+                            Page::Hardware => pages::hardware::show(self, ui),
+                            Page::Debloat => pages::debloat::show(self, ui),
+                            Page::Updates => pages::updates::show(self, ui),
+                            Page::Network => pages::network::show(self, ui),
+                            Page::Personalize => pages::personalize::show(self, ui),
+                            Page::Settings => pages::settings::show(self, ui),
+                        }
+                        ui.add_space(30.0);
+                    });
+            });
+
+        self.draw_modal(&ctx);
+        self.draw_toast(&ctx);
+    }
+}
+
+fn save_png(path: &str, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let enc = PngEncoder::new_with_quality(std::io::BufWriter::new(f), CompressionType::Fast, FilterType::Sub);
+    enc.write_image(rgba, w, h, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())
+}
+
+pub fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    let regular = std::fs::read(format!(r"{windir}\Fonts\segoeui.ttf")).ok();
+    let semibold = std::fs::read(format!(r"{windir}\Fonts\seguisb.ttf"))
+        .or_else(|_| std::fs::read(format!(r"{windir}\Fonts\segoeuib.ttf")))
+        .ok();
+    let symbols = std::fs::read(format!(r"{windir}\Fonts\seguisym.ttf")).ok();
+    if let Some(r) = regular {
+        fonts.font_data.insert("segoe".into(), Arc::new(egui::FontData::from_owned(r)));
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "segoe".into());
+    }
+    if let Some(s) = symbols {
+        fonts.font_data.insert("segoe-sym".into(), Arc::new(egui::FontData::from_owned(s)));
+        fonts.families.get_mut(&FontFamily::Proportional).unwrap().push("segoe-sym".into());
+    }
+    let mut bold_family: Vec<String> = vec![];
+    if let Some(b) = semibold {
+        fonts.font_data.insert("segoe-bold".into(), Arc::new(egui::FontData::from_owned(b)));
+        bold_family.push("segoe-bold".into());
+    }
+    bold_family.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+    fonts.families.insert(bold(), bold_family);
+    ctx.set_fonts(fonts);
+}
+
+pub fn risk_label(r: Risk) -> &'static str {
+    match r {
+        Risk::Low => "Risco baixo",
+        Risk::Medium => "Risco médio",
+        Risk::High => "Risco alto",
+    }
+}
+
+pub fn risk_colors(p: &Pal, r: Risk) -> (Color32, Color32) {
+    match r {
+        Risk::Low => (p.success_ink, p.success_subtle),
+        Risk::Medium => (p.warning_ink, p.warning_subtle),
+        Risk::High => (p.danger_ink, p.danger_subtle),
+    }
+}

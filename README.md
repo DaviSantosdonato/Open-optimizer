@@ -1,0 +1,64 @@
+# Open Optimizer
+
+Otimizador de Windows gratuito e de código aberto, **com todas as opções liberadas**: sem conta, sem login e sem licença.
+Feito em Rust com [egui](https://github.com/emilk/egui).
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+## O que ele faz
+
+- **Dashboard:** nota de desempenho de 0 a 100, uso ao vivo de CPU, memória, disco e ping, perfil da pontuação e "como chegar a 100".
+- **Otimização Rápida:** aplica de uma vez tudo que é seguro, limpa os temporários e libera memória.
+- **FPS Boost:** 159 ajustes em seções (privacidade, jogos, CPU, GPU, rede, armazenamento, serviços, mouse e teclado…), com busca e filtros.
+- **Input Lag:** a cadeia periférico → sistema → vídeo → rede, com os ajustes de cada etapa.
+- **Game Boost:** encontra jogos da Steam e da Epic e aplica GPU dedicada, prioridade alta e sem otimizações de tela cheia por jogo.
+- **Apps:** programas instalados, cache de cada app e o que inicia com o Windows.
+- **Memória e Processos:** liberar memória sem fechar nada, maiores consumidores e encerrar processos.
+- **Rede:** benchmark de 21 servidores DNS, troca reversível para o mais rápido e limpeza do cache de rede.
+- **BIOS / Hardware:** XMP/EXPO, dual channel, link PCIe, ReBAR, HPET, Secure Boot, TPM e BIOS, com onde ajustar cada um.
+- **Limpeza:** 24 categorias medidas antes de apagar, componentes do Windows, pastas vazias, espaço em disco e dispositivos fantasma.
+- **Debloat:** anúncios, telemetria e serviços parados, e remoção de apps que vêm de fábrica.
+- **Atualizações:** driver da placa de vídeo, programas desatualizados (winget) e drivers do Windows Update.
+- **Personalização:** visual do Windows com prévia ao vivo, e preferências.
+
+**Tudo é reversível:** antes de cada mudança o valor anterior é salvo no Histórico (`%APPDATA%\OpenOptimizer\history.json`) e pode ser desfeito, um por um ou tudo de uma vez. Um ponto de restauração do Windows é criado antes da primeira otimização.
+
+## Prints
+
+| FPS Boost | Input Lag |
+|---|---|
+| ![FPS Boost](docs/screenshots/tweaks.png) | ![Input Lag](docs/screenshots/inputlag.png) |
+
+| Debloat | Personalização |
+|---|---|
+| ![Debloat](docs/screenshots/debloat.png) | ![Personalização](docs/screenshots/personalize.png) |
+
+| Limpeza | Rede |
+|---|---|
+| ![Limpeza](docs/screenshots/cleanup.png) | ![Rede](docs/screenshots/network.png) |
+
+![Configurações](docs/screenshots/settings.png)
+
+## Como usar
+
+Requisitos: Windows 10 ou 11 (64 bits) e o [Rust](https://rustup.rs) instalado.
+
+```powershell
+git clone https://github.com/DaviSantosdonato/Open-optimizer.git
+cd Open-optimizer
+cargo build --release
+.\target\release\open_optimizer.exe
+```
+
+O app abre sempre como administrador, e o Windows pede permissão (UAC). Se você recusar, ele abre em **modo limitado**: os ajustes do usuário funcionam, mas os do sistema (HKLM, serviços, drivers) não.
+
+### Opções de linha de comando
+
+- `--screenshot arquivo.png`: abre, desenha a tela, salva uma imagem e fecha.
+- `--self-test`: lista o estado de cada ajuste sem mudar nada.
+
+## Aviso
+
+Use por sua conta e risco. Os ajustes marcados como **risco médio** ou **alto** têm um trade-off, que o app explica antes de você aplicar. Crie um ponto de restauração antes de mudanças grandes.
+
+Projeto independente, sem ligação com outros otimizadores comerciais.
