@@ -501,23 +501,19 @@ pub fn icon_tile(ui: &mut Ui, glyph: &str, fg: Color32, bg: Color32, size: f32) 
 }
 
 /// Our own mark: a rounded tile with a stylised "O" and a bolt-shaped slash.
-pub fn logo(ui: &mut Ui, p: &Pal, size: f32) {
+pub fn logo(ui: &mut Ui, _p: &Pal, size: f32) {
+    // The app mark: the same art as the .exe icon (assets/icon.png), loaded once per run.
+    let id = egui::Id::new("open_optimizer_logo");
+    let tex = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let img = image::load_from_memory(include_bytes!("../assets/icon.png")).expect("assets/icon.png").to_rgba8();
+        let (w, h) = img.dimensions();
+        let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+        let t = ui.ctx().load_texture("logo", color, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same((size / 3.6) as u8), p.primary);
-    let c = rect.center();
-    painter.circle_stroke(c, size * 0.27, Stroke::new(size * 0.1, Color32::WHITE));
-    let bolt = vec![
-        c + Vec2::new(size * 0.06, -size * 0.36),
-        c + Vec2::new(-size * 0.12, size * 0.04),
-        c + Vec2::new(size * 0.02, size * 0.04),
-        c + Vec2::new(-size * 0.06, size * 0.36),
-        c + Vec2::new(size * 0.14, -size * 0.06),
-        c + Vec2::new(size * 0.0, -size * 0.06),
-    ];
-    painter.add(Shape::closed_line(bolt.clone(), Stroke::new(size * 0.05, p.primary)));
-    painter.add(Shape::convex_polygon(vec![bolt[0], bolt[1], bolt[2], bolt[5]], Color32::WHITE, Stroke::NONE));
-    painter.add(Shape::convex_polygon(vec![bolt[2], bolt[3], bolt[4], bolt[5]], Color32::WHITE, Stroke::NONE));
+    ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
 /// A small "number + label" tile. Laid out on its own (top-down, no wrapping), so it keeps its
