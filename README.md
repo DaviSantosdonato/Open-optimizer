@@ -45,14 +45,12 @@ O menu lateral fica recolhido só com os ícones e se abre por cima da página q
 
 ## Como usar
 
-Requisitos: Windows 10 ou 11 (64 bits) e o [Rust](https://rustup.rs) instalado.
+Requisitos: Windows 10 ou 11 (64 bits).
 
-```powershell
-git clone https://github.com/DaviSantosdonato/Open-optimizer.git
-cd Open-optimizer
-cargo build --release
-.\target\release\open_optimizer.exe
-```
+1. Baixe o **[OpenOptimizer.exe](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest/download/OpenOptimizer.exe)** (página da versão: [Releases](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)).
+2. Dê dois cliques no arquivo. Não precisa instalar nada.
+
+Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais informações → Executar assim mesmo** (o executável não é assinado digitalmente).
 
 O app abre sempre como administrador, e o Windows pede permissão (UAC). Se você recusar, ele abre em **modo limitado**: os ajustes do usuário funcionam, mas os do sistema (HKLM, serviços, drivers) não.
 
@@ -63,7 +61,7 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
 - `--test-reads`: roda todas as leituras das telas (hardware, rede, apps, drivers…) sem mudar nada.
 - `--dump-scripts`: imprime todos os scripts de PowerShell dos ajustes. Para conferir comandos e parâmetros sem executar nada:
   ```powershell
-  .\target\debug\open_optimizer.exe --dump-scripts > scripts.txt
+  .\OpenOptimizer.exe --dump-scripts > scripts.txt
   .\tools\check_scripts.ps1 scripts.txt
   ```
 - `--test-roundtrip <ids…>`: aplica e desfaz os ajustes dados e confere se o registro voltou exatamente ao que era.
