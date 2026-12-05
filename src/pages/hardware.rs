@@ -55,7 +55,7 @@ impl State {
     }
 }
 
-const SCRIPT: &str = r#"
+pub const SCRIPT: &str = r#"
 $o = [ordered]@{}
 $o.modules = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object Manufacturer, PartNumber, Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType)
 $o.slots = (Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 } | Measure-Object -Property MemoryDevices -Sum).Sum

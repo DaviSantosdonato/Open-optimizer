@@ -173,7 +173,15 @@ pub fn create_restore_point() -> Result<(), String> {
     .map(|_| ())
 }
 
+/// Does this optimization change system-wide settings (needs administrator)?
+pub fn needs_admin(t: &Tweak) -> bool {
+    t.ops.iter().any(|op| matches!(op, Op::Ps(..) | Op::Svc(..) | Op::Task(..) | Op::Reg(Hive::Hklm, ..) | Op::Key(Hive::Hklm, ..)))
+}
+
 fn apply_one(t: &Tweak) -> Result<Vec<Backup>, String> {
+    if needs_admin(t) && !win::is_admin() {
+        return Err("Precisa de administrador: abra o Open Optimizer como administrador.".into());
+    }
     let mut backups = Vec::new();
     for op in &t.ops {
         match op {

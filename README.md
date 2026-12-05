@@ -37,7 +37,11 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 |---|---|
 | ![Limpeza](docs/screenshots/cleanup.png) | ![Rede](docs/screenshots/network.png) |
 
-![Configurações](docs/screenshots/settings.png)
+| Configurações | Menu lateral aberto |
+|---|---|
+| ![Configurações](docs/screenshots/settings.png) | ![Menu aberto](docs/screenshots/menu-aberto.png) |
+
+O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele.
 
 ## Como usar
 
@@ -56,6 +60,13 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
 
 - `--screenshot arquivo.png`: abre, desenha a tela, salva uma imagem e fecha.
 - `--self-test`: lista o estado de cada ajuste sem mudar nada.
+- `--test-reads`: roda todas as leituras das telas (hardware, rede, apps, drivers…) sem mudar nada.
+- `--dump-scripts`: imprime todos os scripts de PowerShell dos ajustes. Para conferir comandos e parâmetros sem executar nada:
+  ```powershell
+  .\target\debug\open_optimizer.exe --dump-scripts > scripts.txt
+  .\tools\check_scripts.ps1 scripts.txt
+  ```
+- `--test-roundtrip <ids…>`: aplica e desfaz os ajustes dados e confere se o registro voltou exatamente ao que era.
 
 ## Aviso
 

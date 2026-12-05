@@ -95,33 +95,60 @@ pub fn revert_everything(app: &mut App, ctx: &egui::Context) {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.pal;
     let ctx = ui.ctx().clone();
-    ui::page_header(ui, &p, "Configurações", "Aparência, plano, segurança e informações do sistema.");
-    ui::segmented(ui, &p, &mut app.set.tab, &["Geral", "Conta", "Sistema", "Segurança", "Sobre"]);
-    ui.add_space(12.0);
-    match app.set.tab {
-        0 => {
-            ui::card(ui, &p, |ui| {
-                ui::title(ui, &p, "Aparência");
-                ui::faint(ui, &p, "Escolha o tema de cores da interface.");
-                let mut t = match app.settings.theme {
-                    0 => 2,
-                    1 => 0,
-                    _ => 1,
-                };
-                if ui::chips(ui, &p, &mut t, &["Claro", "Escuro", "Sistema"]) {
-                    app.settings.theme = match t {
-                        0 => 1,
-                        1 => 2,
-                        _ => 0,
-                    };
-                    app.settings.save();
-                    app.apply_theme(&ctx);
+    ui::page_header(ui, &p, "Configurações", "Aparência, conta, segurança e informações do sistema.");
+    let full_w = ui.available_width();
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(180.0);
+            for (i, (glyph, label)) in SECTIONS.iter().enumerate() {
+                if side_item(ui, &p, glyph, label, app.set.tab == i) {
+                    app.set.tab = i;
                 }
-                ui.add_space(10.0);
-                ui::title(ui, &p, "Idioma");
-                ui::faint(ui, &p, "Português (Brasil)");
-            });
-        }
+            }
+        });
+        ui.add_space(24.0);
+        ui.vertical(|ui| {
+            ui.set_width((full_w - 204.0).clamp(400.0, 760.0));
+            let (title, hint) = SECTION_HINTS[app.set.tab.min(4)];
+            ui::section_label(ui, &p, title);
+            ui.label(RichText::new(hint).size(13.0).color(p.text2));
+            ui.add_space(12.0);
+            body(app, ui, &ctx);
+        });
+    });
+}
+
+const SECTIONS: &[(&str, &str)] = &[("🎨", "Geral"), ("👤", "Conta"), ("🖥", "Sistema"), ("🛡", "Segurança"), ("ℹ", "Sobre")];
+const SECTION_HINTS: &[(&str, &str)] = &[
+    ("Geral", "Como o Open Optimizer aparece na sua tela: o tema das cores e o idioma da interface."),
+    ("Conta e plano", "Sem conta e sem plano pago: tudo o que o app faz está liberado neste computador."),
+    ("Informações do sistema", "Tudo que o Open Optimizer detectou neste computador, do processador ao plano de energia."),
+    ("Segurança e histórico", "Sua rede de proteção: o ponto de restauração do Windows e cada ajuste que dá para desfazer."),
+    ("Sobre o Open Optimizer", "Qual versão está instalada e onde ficam os dados do app."),
+];
+
+/// Left settings menu item: icon + label, selected = surface fill with a primary bar on the left.
+fn side_item(ui: &mut egui::Ui, p: &ui::Pal, glyph: &str, label: &str, sel: bool) -> bool {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && !sel, 0.15);
+    if sel {
+        ui.painter().rect_filled(r, egui::CornerRadius::same(8), p.surface_active);
+        ui.painter().rect_filled(egui::Rect::from_min_size(r.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, 20.0)), egui::CornerRadius::same(2), p.primary);
+    } else if hov > 0.0 {
+        ui.painter().rect_filled(r, egui::CornerRadius::same(8), p.surface_hover.gamma_multiply(hov));
+    }
+    let fg = if sel { p.text } else { ui::lerp_color(p.text2, p.text, hov) };
+    ui.painter().text(r.left_center() + egui::vec2(20.0, 0.0), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(14.0), if sel { p.primary } else { fg });
+    ui.painter().text(r.left_center() + egui::vec2(38.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::new(13.5, bold()), fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn body(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let p = app.pal;
+    let ctx = ctx.clone();
+    match app.set.tab {
+        0 => appearance(app, ui, &ctx),
         1 => {
             ui::card(ui, &p, |ui| {
                 ui::title(ui, &p, "Conta e plano");
@@ -294,4 +321,238 @@ fn safety(app: &mut App, ui: &mut egui::Ui) {
             app.refresh_statuses();
         }
     });
+}
+
+// ---------------------------------------------------------------- Geral: Aparência
+
+const LANGS: &[(&str, &str, &str)] = &[
+    ("system", "System", "Windows language"),
+    ("pt-BR", "Português", "Brasil"),
+    ("en", "English", "United States"),
+    ("es", "Español", "España"),
+    ("de", "Deutsch", "Deutschland"),
+    ("fr", "Français", "France"),
+    ("ru", "Русский", "Россия"),
+    ("ja", "日本語", "日本"),
+    ("ko", "한국어", "대한민국"),
+];
+
+fn appearance(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let p = app.pal;
+    egui::Frame::new()
+        .fill(p.surface)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(egui::CornerRadius::same(16))
+        .inner_margin(egui::Margin::same(18))
+        .shadow(ui::card_shadow(&p))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("🎨").size(14.0).color(p.text2));
+                ui.label(RichText::new("Aparência").size(14.5).family(bold()));
+            });
+            ui.add_space(14.0);
+            // ---- Tema
+            sub_header(ui, &p, "☀", "Tema", "Escolha o tema de cores da interface.");
+            ui.add_space(8.0);
+            let current = match app.settings.theme {
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            let mut chosen = None;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for (i, (glyph, name)) in [("☀", "Claro"), ("☾", "Escuro"), ("🖵", "Sistema")].iter().enumerate() {
+                    if theme_card(ui, &p, i, glyph, name, current == i) {
+                        chosen = Some(i);
+                    }
+                }
+            });
+            if let Some(i) = chosen {
+                app.settings.theme = [1, 2, 0][i];
+                app.settings.save();
+                app.apply_theme(ctx);
+            }
+            ui.add_space(18.0);
+            // ---- Idioma
+            sub_header(ui, &p, "文A", "Idioma", "Vale para todos os textos do app, e muda na hora.");
+            ui.add_space(8.0);
+            let cw = ((ui.available_width() - 20.0) / 3.0).min(220.0);
+            let mut pick = None;
+            for row in LANGS.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for (code, name, region) in row {
+                        if lang_card(ui, &p, cw, code, name, region, app.settings.language == *code) {
+                            pick = Some(code.to_string());
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(code) = pick {
+                app.settings.language = code.clone();
+                app.settings.save();
+                if code != "pt-BR" && code != "system" {
+                    app.toast(ctx, "Idioma salvo. Por enquanto os textos do Open Optimizer existem só em português.", true);
+                }
+            }
+        });
+}
+
+fn sub_header(ui: &mut egui::Ui, p: &ui::Pal, glyph: &str, title: &str, hint: &str) {
+    ui.horizontal(|ui| {
+        ui::icon_tile(ui, glyph, p.text2, p.surface_hover, 30.0);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.label(RichText::new(title).size(13.5).family(bold()));
+            ui.label(RichText::new(hint).size(12.0).color(p.text3));
+        });
+    });
+}
+
+/// Radio mark used by the theme and language cards (filled primary check when selected).
+fn radio(ui: &egui::Ui, p: &ui::Pal, c: egui::Pos2, on: f32) {
+    let painter = ui.painter();
+    if on > 0.0 {
+        painter.circle_filled(c, 8.0, ui::lerp_color(p.surface, p.primary, on));
+        painter.text(c, egui::Align2::CENTER_CENTER, "✔", egui::FontId::proportional(10.0), egui::Color32::WHITE.gamma_multiply(on));
+    }
+    if on < 1.0 {
+        painter.circle_stroke(c, 7.5, egui::Stroke::new(1.2, p.border_strong.gamma_multiply(1.0 - on)));
+    }
+}
+
+/// Theme card: a small drawn preview of the app (light, dark, or split for System) and a footer.
+fn theme_card(ui: &mut egui::Ui, p: &ui::Pal, kind: usize, glyph: &str, name: &str, sel: bool) -> bool {
+    let size = egui::vec2(132.0, 110.0);
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+    let on = ctx.animate_bool_with_time(resp.id.with("on"), sel, 0.18);
+    let painter = ui.painter();
+    let rad = egui::CornerRadius::same(8);
+    painter.rect_filled(r, rad, p.surface_hover);
+    let prev = egui::Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + 80.0));
+    let light = |pp: &egui::Painter, area: egui::Rect| draw_mini(pp, area, egui::Color32::from_rgb(244, 246, 250), egui::Color32::WHITE, egui::Color32::from_rgb(210, 214, 222));
+    let dark = |pp: &egui::Painter, area: egui::Rect| draw_mini(pp, area, egui::Color32::from_rgb(22, 24, 28), egui::Color32::from_rgb(40, 43, 50), egui::Color32::from_rgb(70, 75, 85));
+    let top = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
+    match kind {
+        0 => light(painter, prev),
+        1 => dark(painter, prev),
+        _ => {
+            light(painter, prev);
+            // dark triangle over the lower-right half, like the original's "Sistema" card
+            let tri = vec![prev.right_top(), prev.right_bottom(), prev.left_bottom()];
+            painter.add(egui::Shape::convex_polygon(tri, egui::Color32::from_rgb(22, 24, 28), egui::Stroke::NONE));
+            let inner = egui::Rect::from_min_max(prev.min + egui::vec2(48.0, 26.0), prev.max - egui::vec2(8.0, 8.0));
+            painter.rect_filled(inner, egui::CornerRadius::same(5), egui::Color32::from_rgb(40, 43, 50));
+        }
+    }
+    let _ = top;
+    let fy = prev.bottom() + 15.0;
+    painter.text(egui::pos2(r.left() + 14.0, fy), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(11.0), p.text2);
+    painter.text(egui::pos2(r.left() + 26.0, fy), egui::Align2::LEFT_CENTER, name, egui::FontId::new(12.5, bold()), p.text);
+    radio(ui, p, egui::pos2(r.right() - 16.0, fy), on);
+    let stroke = if sel { egui::Stroke::new(1.5, p.primary) } else { egui::Stroke::new(1.0, ui::lerp_color(p.border, p.border_strong, hov)) };
+    ui.painter().rect_stroke(r, rad, stroke, egui::StrokeKind::Inside);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn draw_mini(painter: &egui::Painter, area: egui::Rect, side: egui::Color32, main: egui::Color32, line: egui::Color32) {
+    let top = egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
+    painter.rect_filled(area, top, side);
+    let sidebar = egui::Rect::from_min_size(area.min, egui::vec2(36.0, area.height()));
+    painter.circle_filled(sidebar.min + egui::vec2(10.0, 10.0), 2.5, line);
+    for k in 0..4 {
+        painter.rect_filled(egui::Rect::from_min_size(sidebar.min + egui::vec2(7.0, 20.0 + k as f32 * 9.0), egui::vec2(20.0, 3.0)), 1, line);
+    }
+    painter.rect_filled(egui::Rect::from_min_size(area.min + egui::vec2(48.0, 9.0), egui::vec2(30.0, 3.0)), 1, line);
+    painter.rect_filled(egui::Rect::from_min_size(area.min + egui::vec2(48.0, 16.0), egui::vec2(20.0, 3.0)), 1, line);
+    let inner = egui::Rect::from_min_max(area.min + egui::vec2(48.0, 26.0), area.max - egui::vec2(8.0, 8.0));
+    painter.rect_filled(inner, egui::CornerRadius::same(5), main);
+}
+
+/// Language card: flag, name and region, radio on the right.
+#[allow(clippy::too_many_arguments)]
+fn lang_card(ui: &mut egui::Ui, p: &ui::Pal, w: f32, code: &str, name: &str, region: &str, sel: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 48.0), egui::Sense::click());
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+    let on = ctx.animate_bool_with_time(resp.id.with("on"), sel, 0.18);
+    let painter = ui.painter();
+    let rad = egui::CornerRadius::same(8);
+    painter.rect_filled(r, rad, if sel { p.primary_subtle.gamma_multiply(0.45) } else { p.surface_hover.gamma_multiply(0.4 + 0.6 * hov) });
+    let flag = egui::Rect::from_center_size(egui::pos2(r.left() + 20.0, r.center().y), egui::vec2(18.0, 12.0));
+    draw_flag(painter, flag, code, p);
+    painter.text(egui::pos2(r.left() + 38.0, r.top() + 16.0), egui::Align2::LEFT_CENTER, name, egui::FontId::new(13.0, bold()), p.text);
+    painter.text(egui::pos2(r.left() + 38.0, r.top() + 32.0), egui::Align2::LEFT_CENTER, region, egui::FontId::proportional(11.0), p.text3);
+    radio(ui, p, egui::pos2(r.right() - 18.0, r.center().y), on);
+    let stroke = if sel { egui::Stroke::new(1.5, p.primary) } else { egui::Stroke::new(1.0, ui::lerp_color(p.border, p.border_strong, hov)) };
+    ui.painter().rect_stroke(r, rad, stroke, egui::StrokeKind::Inside);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Simple drawn flags (stripes and discs), no image files.
+fn draw_flag(painter: &egui::Painter, f: egui::Rect, code: &str, p: &ui::Pal) {
+    use egui::Color32 as C;
+    let hstripes = |cols: &[C]| {
+        let h = f.height() / cols.len() as f32;
+        for (i, c) in cols.iter().enumerate() {
+            painter.rect_filled(egui::Rect::from_min_size(f.min + egui::vec2(0.0, h * i as f32), egui::vec2(f.width(), h)), 0, *c);
+        }
+    };
+    match code {
+        "system" => {
+            painter.circle_stroke(f.center(), 6.5, egui::Stroke::new(1.3, p.text2));
+            painter.line_segment([f.center() - egui::vec2(6.5, 0.0), f.center() + egui::vec2(6.5, 0.0)], egui::Stroke::new(1.0, p.text2));
+            painter.add(egui::Shape::ellipse_stroke(f.center(), egui::vec2(3.0, 6.5), egui::Stroke::new(1.0, p.text2)));
+        }
+        "pt-BR" => {
+            painter.rect_filled(f, 1, C::from_rgb(0, 151, 57));
+            let c = f.center();
+            painter.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(0.0, -5.0), c + egui::vec2(7.5, 0.0), c + egui::vec2(0.0, 5.0), c + egui::vec2(-7.5, 0.0)],
+                C::from_rgb(254, 221, 0),
+                egui::Stroke::NONE,
+            ));
+            painter.circle_filled(c, 2.8, C::from_rgb(0, 39, 118));
+        }
+        "en" => {
+            let n = 7;
+            let h = f.height() / n as f32;
+            for i in 0..n {
+                let c = if i % 2 == 0 { C::from_rgb(178, 34, 52) } else { C::WHITE };
+                painter.rect_filled(egui::Rect::from_min_size(f.min + egui::vec2(0.0, h * i as f32), egui::vec2(f.width(), h)), 0, c);
+            }
+            painter.rect_filled(egui::Rect::from_min_size(f.min, egui::vec2(8.0, h * 4.0)), 0, C::from_rgb(60, 59, 110));
+        }
+        "es" => {
+            painter.rect_filled(f, 0, C::from_rgb(198, 11, 30));
+            painter.rect_filled(egui::Rect::from_min_size(f.min + egui::vec2(0.0, 3.0), egui::vec2(f.width(), 6.0)), 0, C::from_rgb(255, 196, 0));
+        }
+        "de" => hstripes(&[C::from_rgb(20, 20, 20), C::from_rgb(221, 0, 0), C::from_rgb(255, 206, 0)]),
+        "ru" => hstripes(&[C::WHITE, C::from_rgb(0, 57, 166), C::from_rgb(213, 43, 30)]),
+        "fr" => {
+            let w = f.width() / 3.0;
+            for (i, c) in [C::from_rgb(0, 35, 149), C::WHITE, C::from_rgb(237, 41, 57)].iter().enumerate() {
+                painter.rect_filled(egui::Rect::from_min_size(f.min + egui::vec2(w * i as f32, 0.0), egui::vec2(w, f.height())), 0, *c);
+            }
+        }
+        "ja" => {
+            painter.rect_filled(f, 0, C::WHITE);
+            painter.circle_filled(f.center(), 3.6, C::from_rgb(188, 0, 45));
+        }
+        "ko" => {
+            painter.rect_filled(f, 0, C::WHITE);
+            painter.circle_filled(f.center(), 3.6, C::from_rgb(0, 71, 160));
+            painter.add(egui::Shape::convex_polygon(
+                (0..=12).map(|k| f.center() + egui::Vec2::angled(std::f32::consts::PI + k as f32 * std::f32::consts::PI / 12.0) * 3.6).collect(),
+                C::from_rgb(205, 46, 58),
+                egui::Stroke::NONE,
+            ));
+        }
+        _ => {}
+    }
 }

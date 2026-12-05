@@ -47,7 +47,7 @@ pub struct State {
     pub error: Option<String>,
 }
 
-const WU_SCRIPT: &str = r#"
+pub const WU_SCRIPT: &str = r#"
 $disabled = $false
 try { if ((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name ExcludeWUDriversInQualityUpdate -ErrorAction Stop).ExcludeWUDriversInQualityUpdate -eq 1) { $disabled = $true } } catch {}
 $s = New-Object -ComObject Microsoft.Update.Session
@@ -63,7 +63,7 @@ foreach ($u in $r.Updates) {
 }
 "#;
 
-const STALE_SCRIPT: &str = r#"
+pub const STALE_SCRIPT: &str = r#"
 $inuse = @{}
 foreach ($d in (Get-CimInstance Win32_PnPSignedDriver)) { if ($d.InfName) { $inuse[$d.InfName.ToLower()] = $true } }
 foreach ($d in (Get-WindowsDriver -Online)) {

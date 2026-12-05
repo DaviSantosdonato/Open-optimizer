@@ -2,12 +2,32 @@
 //! linker can't replace it. A running .exe can still be renamed, so move it aside first.
 
 fn main() {
-    println!("cargo:rerun-if-changed=src");
+    // watch every source file (a folder alone only changes when files are added or removed)
+    let mut stack = vec![std::path::PathBuf::from("src")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                println!("cargo:rerun-if-changed={}", p.display());
+            }
+        }
+    }
     println!("cargo:rerun-if-changed=build.rs");
     let Ok(out) = std::env::var("OUT_DIR") else { return };
-    // OUT_DIR = target/<profile>/build/<pkg>-<hash>/out → target/<profile>
-    let Some(profile_dir) = std::path::Path::new(&out).ancestors().nth(3) else { return };
+    // OUT_DIR = target/<profile>/build/<pkg>[-<hash> | /<hash>]/out → target/<profile>
+    let Some(profile_dir) = std::path::Path::new(&out)
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "build"))
+        .and_then(|b| b.parent())
+    else {
+        return;
+    };
     let exe = profile_dir.join("open_optimizer.exe");
+    if std::env::var_os("OO_BUILD_DEBUG").is_some() {
+        println!("cargo:warning=build.rs: exe={} exists={}", exe.display(), exe.exists());
+    }
     if exe.exists() {
         for i in 0..20 {
             let old = profile_dir.join(format!("open_optimizer.old{i}.exe"));

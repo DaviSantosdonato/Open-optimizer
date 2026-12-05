@@ -198,8 +198,21 @@ pub fn ps(script: &str) -> Result<String, String> {
         Ok(so)
     } else {
         let se = decode_output(&out.stderr);
-        let msg = se.lines().find(|l| !l.trim().is_empty()).unwrap_or("falhou").trim().to_string();
-        Err(if msg.is_empty() { so } else { msg })
+        let first = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string);
+        let last = |t: &str| t.lines().map(str::trim).rev().find(|l| !l.is_empty()).map(str::to_string);
+        let mut msg = first(&se)
+            .or_else(|| last(&so))
+            .unwrap_or_else(|| format!("o comando terminou com código {}", out.status.code().unwrap_or(-1)));
+        // PowerShell prefixes errors with the failing statement; keep the human part
+        if let Some(i) = msg.find(" : ") {
+            if i < 60 {
+                msg = msg[i + 3..].to_string();
+            }
+        }
+        if msg.to_lowercase().contains("acesso negado") || msg.to_lowercase().contains("access is denied") || msg.contains("0x80070005") {
+            msg = "Acesso negado: rode o Open Optimizer como administrador.".into();
+        }
+        Err(msg)
     }
 }
 

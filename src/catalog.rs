@@ -169,7 +169,10 @@ pub fn all() -> Vec<Tweak> {
         ]),
         // ---------------- CPU e Kernel ----------------
         t("remove-forced-hpet", "cpu", LO, RB, "Remover o HPET forçado no boot", "Tira o relógio de plataforma forçado na configuração de boot e deixa o Windows escolher o timer mais rápido.", None, vec![
-            Ps("bcdedit /deletevalue useplatformclock | Out-Null", "bcdedit /set useplatformclock true | Out-Null"),
+            Ps(
+                "$o = (bcdedit /enum '{current}' | Out-String); if ($LASTEXITCODE) { throw 'Não foi possível ler a configuração de boot.' }; if ($o -match '(?im)^\\s*useplatformclock\\s') { bcdedit /deletevalue useplatformclock | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não removeu o useplatformclock.' } }",
+                "bcdedit /set useplatformclock true | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não gravou o useplatformclock.' }",
+            ),
         ]),
         t("disable-epp-power-saving", "cpu", MD, NR, "Priorizar desempenho do processador", "Ajusta a preferência de energia do processador (EPP) para desempenho máximo na tomada.", Some("O processador esquenta mais e o consumo de energia sobe."), vec![
             Ps("powercfg -setacvalueindex scheme_current sub_processor PERFEPP 0 | Out-Null; powercfg -setactive scheme_current | Out-Null",
@@ -183,7 +186,10 @@ pub fn all() -> Vec<Tweak> {
                "powercfg -setacvalueindex scheme_current sub_processor CPMINCORES 5 | Out-Null; powercfg -setdcvalueindex scheme_current sub_processor CPMINCORES 5 | Out-Null; powercfg -setactive scheme_current | Out-Null"),
         ]),
         t("disable-dynamic-tick", "cpu", MD, RB, "Desativar Dynamic Tick", "O timer do sistema passa a bater em intervalo fixo, o que deixa o tempo de resposta mais constante. Requer reiniciar.", Some("Aumenta um pouco o consumo de energia em repouso."), vec![
-            Ps("bcdedit /set disabledynamictick yes | Out-Null", "bcdedit /deletevalue disabledynamictick | Out-Null"),
+            Ps(
+                "bcdedit /set disabledynamictick yes | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não gravou o disabledynamictick.' }",
+                "$o = (bcdedit /enum '{current}' | Out-String); if ($o -match '(?im)^\\s*disabledynamictick\\s') { bcdedit /deletevalue disabledynamictick | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não removeu o disabledynamictick.' } }",
+            ),
         ]),
         t("disable-cpu-mitigations", "cpu", HI, RB, "Desativar mitigações de CPU (Spectre/Meltdown)", "Recupera um pouco de desempenho de CPU desligando as proteções contra Spectre e Meltdown. Requer reiniciar.", Some("Só ative se você confia em tudo que roda neste PC: sem a proteção, um programa malicioso pode ler memória de outros processos."), vec![
             Reg(Hklm, MM, "FeatureSettingsOverride", Dw(3)),
@@ -261,12 +267,12 @@ pub fn all() -> Vec<Tweak> {
                "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRss -Name $_.Name -Enabled $false -ErrorAction SilentlyContinue }"),
         ]),
         t("enable-nic-offloads", "network", LO, NR, "Ativar Network Offloads (Checksum/LSO)", "A placa de rede calcula checksums e segmenta pacotes, aliviando a CPU.", None, vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterChecksumOffload -Name $_.Name -TcpIPv4 Enabled -ErrorAction SilentlyContinue; Set-NetAdapterLso -Name $_.Name -IPv4 $true -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterLso -Name $_.Name -IPv4 $false -ErrorAction SilentlyContinue }"),
+            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { Set-NetAdapterChecksumOffload -Name $_.Name -TcpIPv4Enabled RxTxEnabled -ErrorAction Stop } catch {}; try { Set-NetAdapterLso -Name $_.Name -IPv4Enabled $true -ErrorAction Stop } catch {} }",
+               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { Set-NetAdapterLso -Name $_.Name -IPv4Enabled $false -ErrorAction Stop } catch {} }"),
         ]),
         t("optimize-nic-receive-buffers", "network", MD, NR, "Otimizar buffers de recebimento da placa de rede", "Aumenta os buffers de recebimento ao máximo que o driver aceita, evitando perda de pacotes.", Some("Usa um pouco mais de memória do sistema."), vec![
             Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { $p = Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -ErrorAction SilentlyContinue; if ($p) { $max = ($p.ValidRegistryValues | Measure-Object -Maximum).Maximum; if ($max) { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -RegistryValue $max } } }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Reset-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -ErrorAction SilentlyContinue }"),
+               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { $d = (Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -ErrorAction Stop).DisplayName; Reset-NetAdapterAdvancedProperty -Name $_.Name -DisplayName $d -ErrorAction Stop } catch {} }"),
         ]),
         t("enable-nic-rsc", "network", LO, NR, "Ativar Receive Segment Coalescing (RSC)", "Junta pacotes recebidos em blocos maiores, reduzindo o trabalho da CPU.", None, vec![
             Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRsc -Name $_.Name -IPv4Enabled $true -ErrorAction SilentlyContinue }",

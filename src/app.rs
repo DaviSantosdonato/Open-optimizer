@@ -96,6 +96,12 @@ pub struct Settings {
     pub vibrance_level: u32,
     pub vibrance_on: bool,
     pub custom_games: Vec<String>,
+    #[serde(default = "default_lang")]
+    pub language: String,
+}
+
+fn default_lang() -> String {
+    "pt-BR".into()
 }
 
 impl Default for Settings {
@@ -110,6 +116,7 @@ impl Default for Settings {
             vibrance_level: 1,
             vibrance_on: false,
             custom_games: vec![],
+            language: default_lang(),
         }
     }
 }
@@ -360,6 +367,9 @@ pub struct App {
     nav_active_rect: Option<egui::Rect>,
     nav_hover_active: f32,
     nav_h: f32,
+    sidebar_hover: bool,
+    /// 0 = collapsed rail, 1 = fully open.
+    sb_t: f32,
     pub page_changed_at: f64,
     last_page: Page,
     /// When each optimization was last applied (for the green pulse).
@@ -370,6 +380,10 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
+        if screenshot.is_some() {
+            // the check mode starts from a clean layout (no remembered scroll positions)
+            cc.egui_ctx.memory_mut(|m| m.data = Default::default());
+        }
         install_fonts(&cc.egui_ctx);
         let settings = Settings::load();
         let tweaks = catalog::all();
@@ -425,6 +439,8 @@ impl App {
             nav_active_rect: None,
             nav_hover_active: 0.0,
             nav_h: 40.0,
+            sidebar_hover: false,
+            sb_t: 0.0,
             page_changed_at: 0.0,
             last_page: Page::Dashboard,
             just_applied: HashMap::new(),
@@ -597,6 +613,8 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.set_height(ui.available_height());
+                ui.set_clip_rect(ui.max_rect().expand(8.0));
+                let t = self.sb_t;
                 let pill_slot = ui.painter().add(egui::Shape::Noop);
                 self.nav_active_rect = None;
                 ui.horizontal(|ui| {
@@ -604,11 +622,10 @@ impl App {
                     ui.add_space(7.0);
                     ui::logo(ui, &p, 38.0);
                     ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("Open Optimizer").size(17.0).family(bold()).color(p.text));
-                        ui.label(RichText::new("TODAS AS OPÇÕES LIVRES").size(10.5).family(bold()).color(p.text2));
-                    });
+                    // painted (not laid out) so the collapsed rail keeps its width
+                    let o = ui.cursor().min;
+                    ui.painter().text(o + Vec2::new(-6.0 * (1.0 - t), 22.0), egui::Align2::LEFT_CENTER, "Open Optimizer", FontId::new(17.0, bold()), p.text.gamma_multiply(t));
+                    ui.painter().text(o + Vec2::new(-6.0 * (1.0 - t), 42.0), egui::Align2::LEFT_CENTER, "TODAS AS OPÇÕES LIVRES", FontId::new(10.5, bold()), p.text2.gamma_multiply(t));
                 });
                 ui.spacing_mut().item_spacing.y = 4.0;
                 // Configurações and the status line get their own reserved strip at the bottom,
@@ -625,9 +642,10 @@ impl App {
                         let h = self.nav_h;
                         self.nav_item_h(ui, Page::Settings, "⚙", "Configurações", h);
                         ui.horizontal(|ui| {
-                            ui.add_space(10.0);
-                            let (t, c) = if self.admin { ("● Administrador", p.success_ink) } else { ("● Modo limitado", p.warning_ink) };
-                            ui.label(RichText::new(t).size(11.5).family(bold()).color(c));
+                            ui.add_space(19.0);
+                            let (txt, c) = if self.admin { ("Administrador", p.success_ink) } else { ("Modo limitado", p.warning_ink) };
+                            let r = ui.label(RichText::new("●").size(11.5).color(c)).rect;
+                            ui.painter().text(r.right_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, txt, FontId::new(11.5, bold()), c.gamma_multiply(t));
                         });
                     });
                 // Item height follows the space left, like the original (clamp(28px, 4.7vh, 42px)).
@@ -643,12 +661,15 @@ impl App {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         self.nav_item(ui, Page::Dashboard, "⌂", "Dashboard");
-                        for (label, items) in [("Otimização", NAV_OPT), ("Sistema", NAV_SYS)] {
+                        for (gi, (label, items)) in [("Otimização", NAV_OPT), ("Sistema", NAV_SYS)].into_iter().enumerate() {
                             ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(15.0);
-                                ui.label(RichText::new(label.to_uppercase()).size(11.0).family(bold()).color(p.text3));
-                            });
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+                            ui.painter().text(r.left_center() + Vec2::new(15.0, 0.0), egui::Align2::LEFT_CENTER, label.to_uppercase(), FontId::new(11.0, bold()), p.text3.gamma_multiply(t));
+                            if gi > 0 && t < 1.0 {
+                                // collapsed: a short divider instead of the group title
+                                let c = egui::pos2(r.left() + 29.0, r.center().y);
+                                ui.painter().rect_filled(egui::Rect::from_center_size(c, Vec2::new(24.0, 1.0)), 0, p.border_strong.gamma_multiply(1.0 - t));
+                            }
                             for (pg, ic, l) in items {
                                 self.nav_item(ui, *pg, ic, l);
                             }
@@ -662,11 +683,16 @@ impl App {
                     let hov = self.nav_hover_active;
                     let glow = egui::epaint::Shadow { offset: [0, 6], blur: 16, spread: 0, color: p.primary.gamma_multiply(0.38 + 0.2 * hov) };
                     let fill = ui::lerp_color(ui::action_primary(), Color32::WHITE, 0.10 * hov);
+                    let glow = egui::epaint::Shadow { color: glow.color.gamma_multiply(t), ..glow };
+                    let rail = egui::Rect::from_min_size(egui::pos2(r.left() - 6.0, r.center().y - 10.0), Vec2::new(3.0, 20.0));
+                    let rail_glow = egui::epaint::Shadow { offset: [0, 0], blur: 6, spread: 0, color: p.primary.gamma_multiply(0.7 * (1.0 - t)) };
                     ui.painter().set(
                         pill_slot,
                         egui::Shape::Vec(vec![
                             egui::Shape::from(glow.as_shape(r.shrink(3.0), CornerRadius::same(12))),
-                            egui::Shape::rect_filled(r, CornerRadius::same(12), fill),
+                            egui::Shape::rect_filled(r, CornerRadius::same(12), fill.gamma_multiply(t)),
+                            egui::Shape::from(rail_glow.as_shape(rail, CornerRadius::same(2))),
+                            egui::Shape::rect_filled(rail, CornerRadius::same(2), ui::action_primary().gamma_multiply(1.0 - t)),
                         ]),
                     );
                 }
@@ -717,9 +743,12 @@ impl App {
         } else if hov > 0.0 {
             ui.painter().rect_filled(rect, CornerRadius::same(12), p.primary.gamma_multiply(0.10 * hov));
         }
-        let fg = if sel { Color32::WHITE } else { ui::lerp_color(p.text2, p.primary_ink, hov) };
-        ui.painter().text(rect.left_center() + Vec2::new(24.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(17.0), fg);
-        ui.painter().text(rect.left_center() + Vec2::new(45.0, 0.0), egui::Align2::LEFT_CENTER, label, FontId::new(14.0, bold()), fg);
+        let t = self.sb_t;
+        let fg = if sel { ui::lerp_color(p.primary_ink, Color32::WHITE, t) } else { ui::lerp_color(p.text2, p.primary_ink, hov) };
+        ui.painter().text(rect.left_center() + Vec2::new(25.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(17.0), fg);
+        if t > 0.01 {
+            ui.painter().text(rect.left_center() + Vec2::new(45.0 - 6.0 * (1.0 - t), 0.0), egui::Align2::LEFT_CENTER, label, FontId::new(14.0, bold()), fg.gamma_multiply(t));
+        }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel {
             self.page = page;
             self.page_changed_at = ctx.input(|i| i.time);
@@ -909,12 +938,33 @@ impl eframe::App for App {
         pages::poll_all(self, &ctx);
 
         let p = self.pal;
+        // Collapsible sidebar like the original: a slim icon rail that widens over the page when
+        // the mouse is on it (labels slide and fade in), and shrinks back when the mouse leaves.
+        const RAIL: f32 = 74.0;
+        const FULL: f32 = 252.0;
         egui::Panel::left("sidebar")
-            .exact_size(252.0)
+            .exact_size(RAIL + 12.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 10, right: 2, top: 10, bottom: 10 }))
-            .show(ui, |ui| self.sidebar(ui));
+            .frame(egui::Frame::new().fill(p.bg))
+            .show(ui, |_ui| {});
+        let target = if self.sidebar_hover || std::env::var_os("OO_SIDEBAR_OPEN").is_some() { 1.0 } else { 0.0 };
+        let t = ui::spring(&ctx, egui::Id::new("sidebar-open"), target, 260.0, 30.0).clamp(0.0, 1.0);
+        self.sb_t = t;
+        let screen = ctx.content_rect();
+        let w = egui::lerp(RAIL..=FULL, t);
+        let rect = egui::Rect::from_min_size(screen.min + Vec2::new(10.0, 10.0), Vec2::new(w, screen.height() - 20.0));
+        egui::Area::new(egui::Id::new("sidebar-area"))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .show(&ctx, |ui| {
+                ui.set_min_size(rect.size());
+                ui.set_max_size(rect.size());
+                self.sidebar(ui);
+            });
+        let pointer = ctx.pointer_hover_pos();
+        // a little hysteresis so it doesn't flicker at the edge
+        self.sidebar_hover = pointer.is_some_and(|pp| rect.expand(if self.sidebar_hover { 6.0 } else { 0.0 }).contains(pp));
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 30, right: 30, top: 20, bottom: 10 }))
@@ -988,6 +1038,13 @@ fn install_fonts(ctx: &egui::Context) {
     if let Some(s) = symbols {
         fonts.font_data.insert("segoe-sym".into(), Arc::new(egui::FontData::from_owned(s)));
         fonts.families.get_mut(&FontFamily::Proportional).unwrap().push("segoe-sym".into());
+    }
+    // Japanese / Korean / CJK fallbacks (language names in Settings)
+    for (name, file) in [("malgun", "malgun.ttf"), ("yugoth", "YuGothM.ttc"), ("msgothic", "msgothic.ttc")] {
+        if let Ok(b) = std::fs::read(format!(r"{windir}\Fonts\{file}")) {
+            fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b)));
+            fonts.families.get_mut(&FontFamily::Proportional).unwrap().push(name.into());
+        }
     }
     let mut bold_family: Vec<String> = vec![];
     if let Some(b) = semibold {
