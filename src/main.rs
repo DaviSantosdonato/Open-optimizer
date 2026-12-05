@@ -3,7 +3,7 @@
 mod app;
 mod catalog;
 mod engine;
-mod intro;
+mod splash;
 mod pages;
 mod ui;
 mod win;
@@ -49,6 +49,11 @@ fn main() -> eframe::Result<()> {
         test_reads();
         return Ok(());
     }
+    // Developer aid: OO_SPLASH_FRAMES=folder saves frames of the opening animation and exits.
+    if let Ok(dir) = std::env::var("OO_SPLASH_FRAMES") {
+        splash::write_frames(&dir);
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--self-test") {
         self_test();
         return Ok(());
@@ -58,6 +63,10 @@ fn main() -> eframe::Result<()> {
     if screenshot.is_none() && std::env::var_os("OO_NO_ELEVATE").is_none() && !win::is_admin() && win::relaunch_elevated_and_wait() {
         return Ok(());
     }
+
+    // The opening animation plays in a window of its own while the app loads (not in the check
+    // mode, nor with OO_NO_INTRO set).
+    let splash = if screenshot.is_none() && std::env::var_os("OO_NO_INTRO").is_none() { splash::Splash::start() } else { None };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Open Optimizer")
@@ -72,7 +81,7 @@ fn main() -> eframe::Result<()> {
         }
     }
     let options = eframe::NativeOptions { viewport, persist_window: screenshot.is_none(), ..Default::default() };
-    eframe::run_native("Open Optimizer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot)))))
+    eframe::run_native("Open Optimizer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, splash)))))
 }
 
 /// The window icon: the same art as the .exe icon (assets/icon.ico, embedded by build.rs).

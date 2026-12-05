@@ -376,13 +376,13 @@ pub struct App {
     pub just_applied: HashMap<String, f64>,
     /// Applied this session and waiting for a restart / new login.
     pub restart_pending: HashSet<String>,
-    /// The opening animation, and where the sidebar logo sits (it lands there).
-    intro: crate::intro::Intro,
-    logo_rect: Option<egui::Rect>,
+    /// The opening animation (its own window) and when the app started to fade in.
+    splash: Option<crate::splash::Splash>,
+    shown_at: Option<f64>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>, splash: Option<crate::splash::Splash>) -> Self {
         if screenshot.is_some() {
             // the check mode starts from a clean layout (no remembered scroll positions)
             cc.egui_ctx.memory_mut(|m| m.data = Default::default());
@@ -405,7 +405,6 @@ impl App {
             )
         }));
         let dark = settings.theme != 1;
-        let screenshot_mode = screenshot.is_some();
         let mut app = App {
             pal: Pal::new(dark),
             settings,
@@ -450,14 +449,14 @@ impl App {
             just_applied: HashMap::new(),
             restart_pending: HashSet::new(),
             // no animation in the check mode, nor with OO_NO_INTRO set
-            intro: match std::env::var("OO_INTRO_AT").ok().and_then(|v| v.parse().ok()) {
-                Some(at) => crate::intro::Intro::frozen(at),
-                None if screenshot_mode || std::env::var_os("OO_NO_INTRO").is_some() => crate::intro::Intro::disabled(),
-                None => Default::default(),
-            },
-            logo_rect: None,
+            splash,
+            shown_at: None,
         };
         app.apply_theme(&cc.egui_ctx);
+        // the window shows after the first frame: hold it until the logo has been drawn
+        if let Some(s) = &app.splash {
+            s.wait_until_drawn();
+        }
         // Developer aid: OO_PAGE=tweaks opens a given page (used for checking screenshots).
         if let Ok(pg) = std::env::var("OO_PAGE") {
             app.page = match pg.as_str() {
@@ -631,12 +630,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.set_height(64.0);
                     ui.add_space(7.0);
-                    // while the opening animation runs, the logo is the one flying in
-                    self.logo_rect = Some(if self.intro.active() {
-                        ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover()).0
-                    } else {
-                        ui::logo(ui, &p, 38.0)
-                    });
+                    ui::logo(ui, &p, 38.0);
                     ui.add_space(4.0);
                     // painted (not laid out) so the collapsed rail keeps its width
                     let o = ui.cursor().min;
@@ -926,6 +920,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // the page background, so the content fades in over the right color
+        self.pal.bg.to_normalized_gamma_f32()
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Runs even while the window is covered, so the screenshot mode keeps going there.
         self.screenshot_logic(ctx);
@@ -954,6 +953,26 @@ impl eframe::App for App {
         pages::poll_all(self, &ctx);
 
         let p = self.pal;
+        // The app's window has just shown: the opening logo fades out over it while the content
+        // fades in and the page plays its entrance.
+        let now = Self::now(&ctx);
+        if self.shown_at.is_none() {
+            self.shown_at = Some(now);
+            self.page_changed_at = now;
+            if let Some(s) = &self.splash {
+                s.app_shown();
+            }
+        }
+        let shown = if self.splash.is_some() {
+            let t = ((now - self.shown_at.unwrap_or(now)) / 0.6) as f32;
+            if t < 1.0 {
+                ctx.request_repaint();
+            }
+            crate::splash::ease_in_out(t)
+        } else {
+            1.0
+        };
+        ui.multiply_opacity(shown);
         // Collapsible sidebar like the original: a slim icon rail that widens over the page when
         // the mouse is on it (labels slide and fade in), and shrinks back when the mouse leaves.
         const RAIL: f32 = 74.0;
@@ -976,6 +995,7 @@ impl eframe::App for App {
             .show(&ctx, |ui| {
                 ui.set_min_size(rect.size());
                 ui.set_max_size(rect.size());
+                ui.multiply_opacity(shown);
                 self.sidebar(ui);
             });
         let pointer = ctx.pointer_hover_pos();
@@ -1024,7 +1044,6 @@ impl eframe::App for App {
 
         self.draw_modal(&ctx);
         self.draw_toast(&ctx);
-        self.intro.show(&ctx, p.bg, self.logo_rect);
     }
 }
 
