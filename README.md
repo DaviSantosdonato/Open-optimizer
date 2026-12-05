@@ -27,7 +27,7 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 
 ### Abertura
 
-<p align="center"><img src="docs/screenshots/abertura.gif" alt="Animação de abertura: um ponto azul surge e desenha o logo" width="300"></p>
+<p align="center"><img src="assets/icon.png" alt="Logo do Open Optimizer" width="160"></p>
 
 Ao abrir, a logo aparece solta no meio da tela: um ponto azul surge, desenha o anel e brilha enquanto o app carrega. Quando o app fica pronto, a logo se dissolve e a janela aparece.
 
