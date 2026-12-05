@@ -15,6 +15,18 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    // The .exe icon: what Explorer, desktop shortcuts and the pinned taskbar button show.
+    #[cfg(windows)]
+    {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/icon.ico");
+        res.set("ProductName", "Open Optimizer");
+        res.set("FileDescription", "Open Optimizer");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=build.rs: icon not embedded: {e}");
+        }
+    }
     let Ok(out) = std::env::var("OUT_DIR") else { return };
     // OUT_DIR = target/<profile>/build/<pkg>[-<hash> | /<hash>]/out → target/<profile>
     let Some(profile_dir) = std::path::Path::new(&out)

@@ -74,29 +74,11 @@ fn main() -> eframe::Result<()> {
     eframe::run_native("Open Optimizer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot)))))
 }
 
-/// The window icon: our own mark drawn in code.
+/// The window icon: the same art as the .exe icon (assets/icon.ico, embedded by build.rs).
 fn icon() -> egui::IconData {
-    let n = 64usize;
-    let mut rgba = vec![0u8; n * n * 4];
-    let c = n as f32 / 2.0;
-    for y in 0..n {
-        for x in 0..n {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // rounded square
-            let dx = (fx - c).abs() - (c - 14.0);
-            let dy = (fy - c).abs() - (c - 14.0);
-            let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
-            if outside > 12.0 {
-                continue;
-            }
-            let d = ((fx - c).powi(2) + (fy - c).powi(2)).sqrt();
-            let ring = (d - 17.0).abs() < 4.0;
-            let i = (y * n + x) * 4;
-            let (r, g, b) = if ring { (255, 255, 255) } else { (66, 135, 245) };
-            rgba[i..i + 4].copy_from_slice(&[r, g, b, 255]);
-        }
-    }
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).expect("assets/icon.png").to_rgba8();
+    let (width, height) = img.dimensions();
+    egui::IconData { rgba: img.into_raw(), width, height }
 }
 
 /// `--test-reads`: run every read-only scan the pages use (nothing on the PC is changed) and
