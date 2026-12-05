@@ -3,6 +3,7 @@
 mod app;
 mod catalog;
 mod engine;
+mod intro;
 mod pages;
 mod ui;
 mod win;

@@ -501,7 +501,7 @@ pub fn icon_tile(ui: &mut Ui, glyph: &str, fg: Color32, bg: Color32, size: f32) 
 }
 
 /// Our own mark: a rounded tile with a stylised "O" and a bolt-shaped slash.
-pub fn logo(ui: &mut Ui, _p: &Pal, size: f32) {
+pub fn logo(ui: &mut Ui, _p: &Pal, size: f32) -> egui::Rect {
     // The app mark: the same art as the .exe icon (assets/icon.png), loaded once per run.
     let id = egui::Id::new("open_optimizer_logo");
     let tex = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
@@ -514,6 +514,7 @@ pub fn logo(ui: &mut Ui, _p: &Pal, size: f32) {
     });
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    rect
 }
 
 /// A small "number + label" tile. Laid out on its own (top-down, no wrapping), so it keeps its

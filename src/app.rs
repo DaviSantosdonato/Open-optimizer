@@ -376,6 +376,9 @@ pub struct App {
     pub just_applied: HashMap<String, f64>,
     /// Applied this session and waiting for a restart / new login.
     pub restart_pending: HashSet<String>,
+    /// The opening animation, and where the sidebar logo sits (it lands there).
+    intro: crate::intro::Intro,
+    logo_rect: Option<egui::Rect>,
 }
 
 impl App {
@@ -402,6 +405,7 @@ impl App {
             )
         }));
         let dark = settings.theme != 1;
+        let screenshot_mode = screenshot.is_some();
         let mut app = App {
             pal: Pal::new(dark),
             settings,
@@ -445,6 +449,13 @@ impl App {
             last_page: Page::Dashboard,
             just_applied: HashMap::new(),
             restart_pending: HashSet::new(),
+            // no animation in the check mode, nor with OO_NO_INTRO set
+            intro: match std::env::var("OO_INTRO_AT").ok().and_then(|v| v.parse().ok()) {
+                Some(at) => crate::intro::Intro::frozen(at),
+                None if screenshot_mode || std::env::var_os("OO_NO_INTRO").is_some() => crate::intro::Intro::disabled(),
+                None => Default::default(),
+            },
+            logo_rect: None,
         };
         app.apply_theme(&cc.egui_ctx);
         // Developer aid: OO_PAGE=tweaks opens a given page (used for checking screenshots).
@@ -620,7 +631,12 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.set_height(64.0);
                     ui.add_space(7.0);
-                    ui::logo(ui, &p, 38.0);
+                    // while the opening animation runs, the logo is the one flying in
+                    self.logo_rect = Some(if self.intro.active() {
+                        ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover()).0
+                    } else {
+                        ui::logo(ui, &p, 38.0)
+                    });
                     ui.add_space(4.0);
                     // painted (not laid out) so the collapsed rail keeps its width
                     let o = ui.cursor().min;
@@ -1008,6 +1024,7 @@ impl eframe::App for App {
 
         self.draw_modal(&ctx);
         self.draw_toast(&ctx);
+        self.intro.show(&ctx, p.bg, self.logo_rect);
     }
 }
 
