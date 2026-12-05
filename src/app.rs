@@ -389,6 +389,8 @@ pub struct App {
     shown_at: Option<f64>,
     /// Started with Windows: minimize on the first frame.
     boot: bool,
+    /// Started with Windows: hide the window to the tray once eframe has shown it.
+    boot_hide: bool,
 }
 
 impl App {
@@ -462,10 +464,22 @@ impl App {
             splash,
             shown_at: None,
             boot,
+            boot_hide: false,
         };
         app.apply_theme(&cc.egui_ctx);
         if app.screenshot.is_none() {
             crate::pages::settings::check_autostart(&mut app, &cc.egui_ctx);
+            // the icon next to the clock; started with Windows, the window waits there unseen
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = cc.window_handle()
+                && let RawWindowHandle::Win32(w) = h.as_raw()
+            {
+                crate::tray::start(cc.egui_ctx.clone(), w.hwnd.get());
+                if boot {
+                    crate::tray::cloak_main(true);
+                    app.boot_hide = true;
+                }
+            }
         }
         // the window shows after the first frame: hold it until the logo has been drawn
         if let Some(s) = &app.splash {
@@ -942,6 +956,24 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Runs even while the window is covered, so the screenshot mode keeps going there.
         self.screenshot_logic(ctx);
+        if crate::tray::active() || self.boot_hide {
+            // the close button sends the window to the tray; "Sair" in the tray menu really closes
+            if ctx.input(|i| i.viewport().close_requested()) && !crate::tray::quitting() && crate::tray::active() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                crate::tray::hide_main();
+            }
+            // started with Windows: eframe shows the window after its first frame (it is cloaked,
+            // so nothing is seen); hide it to the tray right after
+            if self.boot_hide && self.shown_at.is_some() {
+                self.boot_hide = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                crate::tray::cloak_main(false);
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::tray::remove();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -976,14 +1008,6 @@ impl eframe::App for App {
             if let Some(s) = &self.splash {
                 s.app_shown();
             }
-        }
-        // Started with Windows: minimize. eframe restores the saved window state right after the
-        // first frame, so keep asking for a few seconds until the window really is minimized.
-        if self.boot && now - self.shown_at.unwrap_or(now) < 3.0 {
-            if ctx.input(|i| i.viewport().minimized) != Some(true) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            }
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let shown = if self.splash.is_some() {
             let t = ((now - self.shown_at.unwrap_or(now)) / 0.6) as f32;

@@ -1359,6 +1359,7 @@ version = "1.0.0"
 dependencies = [
  "eframe",
  "image",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sysinfo",

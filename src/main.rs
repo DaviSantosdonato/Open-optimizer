@@ -6,6 +6,7 @@ mod catalog;
 mod engine;
 mod splash;
 mod pages;
+mod tray;
 mod ui;
 mod win;
 
@@ -62,9 +63,16 @@ fn main() -> eframe::Result<()> {
     // Started with Windows (--autostart): minimized, no opening animation, and never a UAC prompt
     // at boot (the scheduled task already runs it as administrator).
     let boot = args.iter().any(|a| a == autostart::ARG);
+    // Already running (in the tray, for one): bring that window up instead of opening another.
+    if screenshot.is_none() && tray::signal_running_instance() {
+        return Ok(());
+    }
+    // The copy started elevated never asks again, even if the check below were wrong: otherwise
+    // it would keep starting new copies of itself.
+    let relaunched = args.iter().any(|a| a == win::ELEVATED_ARG);
     // Always start as administrator (system-wide optimizations need it). Windows asks once (UAC);
     // if the person says no, the app still opens, in limited mode. The check mode is never elevated.
-    if screenshot.is_none() && !boot && std::env::var_os("OO_NO_ELEVATE").is_none() && !win::is_admin() && win::relaunch_elevated_and_wait() {
+    if screenshot.is_none() && !boot && !relaunched && std::env::var_os("OO_NO_ELEVATE").is_none() && !win::is_admin() && win::relaunch_elevated_and_wait() {
         return Ok(());
     }
 
@@ -78,7 +86,7 @@ fn main() -> eframe::Result<()> {
         .with_min_inner_size([1040.0, 640.0])
         .with_icon(std::sync::Arc::new(icon()));
     if boot {
-        // don't take the focus from whatever the person opens first
+        // it goes straight to the tray: don't take the focus from whatever the person opens first
         viewport = viewport.with_active(false);
     }
     if screenshot.is_some() {

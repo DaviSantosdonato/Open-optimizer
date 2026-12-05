@@ -169,12 +169,32 @@ fn friendly_io(e: &std::io::Error) -> String {
     }
 }
 
-/// True when the process can write to HKLM (elevated).
+/// True when the process runs as administrator: its token is elevated (or, if that can't be
+/// read, it can write to HKLM).
 pub fn is_admin() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut tok: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) != 0 {
+            let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+            let mut len = 0u32;
+            let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+            let ok = GetTokenInformation(tok, TokenElevation, &mut e as *mut TOKEN_ELEVATION as *mut _, size, &mut len) != 0;
+            CloseHandle(tok);
+            if ok {
+                return e.TokenIsElevated != 0;
+            }
+        }
+    }
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(r"SOFTWARE", KEY_WRITE)
         .is_ok()
 }
+
+/// Marks the copy started by relaunch_elevated_and_wait, so it never relaunches itself again.
+pub const ELEVATED_ARG: &str = "--elevated";
 
 pub fn decode_output(b: &[u8]) -> String {
     match String::from_utf8(b.to_vec()) {
@@ -248,8 +268,8 @@ pub fn relaunch_as_admin() {
 /// Returns true when the elevated copy was started (the person accepted).
 pub fn relaunch_elevated_and_wait() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    let args: Vec<String> = std::env::args().skip(1).map(|a| format!("'{}'", a.replace('\'', "''"))).collect();
-    let arg_list = if args.is_empty() { String::new() } else { format!(" -ArgumentList {}", args.join(",")) };
+    let args: Vec<String> = std::env::args().skip(1).chain(std::iter::once(ELEVATED_ARG.to_string())).map(|a| format!("'{}'", a.replace('\'', "''"))).collect();
+    let arg_list = format!(" -ArgumentList {}", args.join(","));
     let script = format!(
         "try {{ Start-Process -FilePath '{}' -Verb RunAs{} -ErrorAction Stop; exit 0 }} catch {{ exit 1 }}",
         exe.display().to_string().replace('\'', "''"),
