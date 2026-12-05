@@ -60,10 +60,13 @@ Requisitos: Windows 10 ou 11 (64 bits).
 
 Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais informações → Executar assim mesmo** (o executável não é assinado digitalmente).
 
+**Inicia com o Windows:** na primeira vez que você abre, o Open Optimizer se registra para iniciar junto com o Windows, minimizado na barra de tarefas e sem a animação de abertura. Para desligar: **Configurações › Geral › Iniciar com o Windows**. Com o modo administrador ele usa uma tarefa agendada, então o Windows não pede permissão toda vez que o PC liga.
+
 O app abre sempre como administrador, e o Windows pede permissão (UAC). Se você recusar, ele abre em **modo limitado**: os ajustes do usuário funcionam, mas os do sistema (HKLM, serviços, drivers) não.
 
 ### Opções de linha de comando
 
+- `--autostart`: abre minimizado e sem a animação de abertura (é como o Windows abre o app ao ligar o PC).
 - `--screenshot arquivo.png`: abre, desenha a tela, salva uma imagem e fecha.
 - `--self-test`: lista o estado de cada ajuste sem mudar nada.
 - `--test-reads`: roda todas as leituras das telas (hardware, rede, apps, drivers…) sem mudar nada.

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod autostart;
 mod catalog;
 mod engine;
 mod splash;
@@ -58,21 +59,28 @@ fn main() -> eframe::Result<()> {
         self_test();
         return Ok(());
     }
+    // Started with Windows (--autostart): minimized, no opening animation, and never a UAC prompt
+    // at boot (the scheduled task already runs it as administrator).
+    let boot = args.iter().any(|a| a == autostart::ARG);
     // Always start as administrator (system-wide optimizations need it). Windows asks once (UAC);
     // if the person says no, the app still opens, in limited mode. The check mode is never elevated.
-    if screenshot.is_none() && std::env::var_os("OO_NO_ELEVATE").is_none() && !win::is_admin() && win::relaunch_elevated_and_wait() {
+    if screenshot.is_none() && !boot && std::env::var_os("OO_NO_ELEVATE").is_none() && !win::is_admin() && win::relaunch_elevated_and_wait() {
         return Ok(());
     }
 
     // The opening animation plays in a window of its own while the app loads (not in the check
     // mode, nor with OO_NO_INTRO set).
-    let splash = if screenshot.is_none() && std::env::var_os("OO_NO_INTRO").is_none() { splash::Splash::start() } else { None };
+    let splash = if screenshot.is_none() && !boot && std::env::var_os("OO_NO_INTRO").is_none() { splash::Splash::start() } else { None };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Open Optimizer")
         .with_inner_size([1360.0, std::env::var("OO_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(860.0)])
         .with_min_inner_size([1040.0, 640.0])
         .with_icon(std::sync::Arc::new(icon()));
+    if boot {
+        // don't take the focus from whatever the person opens first
+        viewport = viewport.with_active(false);
+    }
     if screenshot.is_some() {
         viewport = viewport.with_active(false);
         #[cfg(windows)]
@@ -81,7 +89,7 @@ fn main() -> eframe::Result<()> {
         }
     }
     let options = eframe::NativeOptions { viewport, persist_window: screenshot.is_none(), ..Default::default() };
-    eframe::run_native("Open Optimizer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, splash)))))
+    eframe::run_native("Open Optimizer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, splash, boot)))))
 }
 
 /// The window icon: the same art as the .exe icon (assets/icon.ico, embedded by build.rs).

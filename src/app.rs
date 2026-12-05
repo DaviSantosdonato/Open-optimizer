@@ -98,6 +98,12 @@ pub struct Settings {
     pub custom_games: Vec<String>,
     #[serde(default = "default_lang")]
     pub language: String,
+    /// Start with Windows. None until the first run, which turns it on.
+    #[serde(default)]
+    pub autostart: Option<bool>,
+    /// The .exe the boot entry points to (it is updated when the app moves).
+    #[serde(default)]
+    pub autostart_path: String,
 }
 
 fn default_lang() -> String {
@@ -117,6 +123,8 @@ impl Default for Settings {
             vibrance_on: false,
             custom_games: vec![],
             language: default_lang(),
+            autostart: None,
+            autostart_path: String::new(),
         }
     }
 }
@@ -379,10 +387,12 @@ pub struct App {
     /// The opening animation (its own window) and when the app started to fade in.
     splash: Option<crate::splash::Splash>,
     shown_at: Option<f64>,
+    /// Started with Windows: minimize on the first frame.
+    boot: bool,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>, splash: Option<crate::splash::Splash>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>, splash: Option<crate::splash::Splash>, boot: bool) -> Self {
         if screenshot.is_some() {
             // the check mode starts from a clean layout (no remembered scroll positions)
             cc.egui_ctx.memory_mut(|m| m.data = Default::default());
@@ -451,8 +461,12 @@ impl App {
             // no animation in the check mode, nor with OO_NO_INTRO set
             splash,
             shown_at: None,
+            boot,
         };
         app.apply_theme(&cc.egui_ctx);
+        if app.screenshot.is_none() {
+            crate::pages::settings::check_autostart(&mut app, &cc.egui_ctx);
+        }
         // the window shows after the first frame: hold it until the logo has been drawn
         if let Some(s) = &app.splash {
             s.wait_until_drawn();
@@ -962,6 +976,14 @@ impl eframe::App for App {
             if let Some(s) = &self.splash {
                 s.app_shown();
             }
+        }
+        // Started with Windows: minimize. eframe restores the saved window state right after the
+        // first frame, so keep asking for a few seconds until the window really is minimized.
+        if self.boot && now - self.shown_at.unwrap_or(now) < 3.0 {
+            if ctx.input(|i| i.viewport().minimized) != Some(true) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let shown = if self.splash.is_some() {
             let t = ((now - self.shown_at.unwrap_or(now)) / 0.6) as f32;

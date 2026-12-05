@@ -25,9 +25,53 @@ pub struct State {
     pub rp_job: Option<Job<Result<(), String>>>,
     pub revert_job: Option<Job<(usize, Vec<String>, History)>>,
     pub loaded: bool,
+    /// Turning "start with Windows" on or off: (wanted, first run, result).
+    pub autostart_job: Option<Job<(bool, bool, Result<String, String>)>>,
+}
+
+/// At launch: the first run turns "start with Windows" on; later runs keep the boot entry
+/// pointing to this .exe if it was moved, and swap the Run key for the scheduled task once the
+/// app has administrator rights (no UAC prompt at boot). Runs in the background.
+pub fn check_autostart(app: &mut App, ctx: &egui::Context) {
+    let here = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    match app.settings.autostart {
+        None => set_autostart(app, ctx, true, true),
+        Some(true) if app.admin && (app.settings.autostart_path != here || crate::autostart::uses_run_key()) => set_autostart(app, ctx, true, false),
+        _ => {}
+    }
+}
+
+fn set_autostart(app: &mut App, ctx: &egui::Context, on: bool, first: bool) {
+    app.set.autostart_job = Some(Job::spawn(ctx, move || {
+        let r = if on { crate::autostart::enable() } else { crate::autostart::disable().map(|()| String::new()) };
+        (on, first, r)
+    }));
 }
 
 pub fn poll(app: &mut App, ctx: &egui::Context) {
+    if let Some((on, first, r)) = take(&mut app.set.autostart_job) {
+        match r {
+            Ok(_) => {
+                app.settings.autostart = Some(on);
+                app.settings.autostart_path = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+                app.settings.save();
+                if first {
+                    app.toast(ctx, "O Open Optimizer vai iniciar junto com o Windows. Dá para desligar em Configurações › Geral.", true);
+                } else if on {
+                    app.toast(ctx, "Vai iniciar junto com o Windows, minimizado.", true);
+                } else {
+                    app.toast(ctx, "Não vai mais iniciar junto com o Windows.", true);
+                }
+            }
+            Err(e) => {
+                if first {
+                    // try again on the next launch
+                    app.settings.autostart = None;
+                }
+                app.toast(ctx, format!("Não foi possível mudar a inicialização com o Windows: {e}"), false);
+            }
+        }
+    }
     if let Some(v) = take(&mut app.set.plans_job) {
         app.set.plans = v;
     }
@@ -148,7 +192,11 @@ fn body(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let p = app.pal;
     let ctx = ctx.clone();
     match app.set.tab {
-        0 => appearance(app, ui, &ctx),
+        0 => {
+            appearance(app, ui, &ctx);
+            ui.add_space(10.0);
+            startup(app, ui, &ctx);
+        }
         1 => {
             ui::card(ui, &p, |ui| {
                 ui::title(ui, &p, "Conta e plano");
@@ -321,6 +369,37 @@ fn safety(app: &mut App, ui: &mut egui::Ui) {
             app.refresh_statuses();
         }
     });
+}
+
+// ---------------------------------------------------------------- Geral: Inicialização
+
+fn startup(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let p = app.pal;
+    let busy = app.set.autostart_job.is_some();
+    let on = app.settings.autostart.unwrap_or(false);
+    let mut toggle = false;
+    ui::card(ui, &p, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Iniciar com o Windows").family(bold()));
+                ui::faint(ui, &p, "Abre minimizado na barra de tarefas quando você entra no Windows, sem a animação de abertura.");
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui::switch(ui, &p, on, !busy).clicked() {
+                    toggle = true;
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+        });
+        if !app.admin {
+            ui::faint(ui, &p, "Sem o modo administrador ele abre em modo limitado ao ligar o PC.");
+        }
+    });
+    if toggle {
+        set_autostart(app, ctx, !on, false);
+    }
 }
 
 // ---------------------------------------------------------------- Geral: Aparência
