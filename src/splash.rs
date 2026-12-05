@@ -122,13 +122,17 @@ pub fn render(buf: &mut [u8], n: usize, l: f32, t: f32, exit: f32) {
     }
 }
 
-/// Developer aid: OO_SPLASH_FRAMES=folder writes frames of the animation as PNGs and exits.
+/// Developer aid: OO_SPLASH_FRAMES=folder writes the whole animation as PNGs at 30 frames a
+/// second (drawing, a short hold, then the fade out) and exits. Used for the README's GIF.
 pub fn write_frames(dir: &str) {
     let n = 400usize;
     let mut buf = vec![0u8; n * n * 4];
     let _ = std::fs::create_dir_all(dir);
-    let frames: [(f32, f32); 10] = [(0.15, 0.0), (0.3, 0.0), (0.6, 0.0), (0.9, 0.0), (1.2, 0.0), (1.5, 0.0), (1.9, 0.0), (2.6, 0.0), (2.6, 0.5), (2.6, 0.9)];
-    for (t, e) in frames {
+    let fps = 30.0;
+    let hold = 2.6;
+    let mut frames: Vec<(f32, f32)> = (0..(hold * fps) as usize).map(|i| (i as f32 / fps, 0.0)).collect();
+    frames.extend((0..=(EXIT * fps) as usize).map(|i| (hold + i as f32 / fps, i as f32 / (EXIT * fps))));
+    for (k, (t, e)) in frames.into_iter().enumerate() {
         render(&mut buf, n, 230.0, t, e);
         // back to straight RGBA for the PNG
         let mut rgba = vec![0u8; n * n * 4];
@@ -139,7 +143,7 @@ pub fn write_frames(dir: &str) {
             }
             rgba[i * 4 + 3] = buf[i * 4 + 3];
         }
-        let _ = image::save_buffer(format!("{dir}/t{t:.2}-e{e:.1}.png"), &rgba, n as u32, n as u32, image::ExtendedColorType::Rgba8);
+        let _ = image::save_buffer(format!("{dir}/{k:03}.png"), &rgba, n as u32, n as u32, image::ExtendedColorType::Rgba8);
     }
 }
 

@@ -25,6 +25,14 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 
 ## Prints
 
+### Abertura
+
+<p align="center"><img src="docs/screenshots/abertura.gif" alt="Animação de abertura: um ponto azul surge e desenha o logo" width="300"></p>
+
+Ao abrir, a logo aparece solta no meio da tela: um ponto azul surge, desenha o anel e brilha enquanto o app carrega. Quando o app fica pronto, a logo se dissolve e a janela aparece.
+
+### Telas
+
 | FPS Boost | Input Lag |
 |---|---|
 | ![FPS Boost](docs/screenshots/tweaks.png) | ![Input Lag](docs/screenshots/inputlag.png) |
