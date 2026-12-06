@@ -115,11 +115,11 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
 
 ## Padrão de qualidade
 
-Todo commit passa por um portão automático antes de virar download: compila com as dependências travadas, roda os testes (inclusive um que confere se as cores do app batem com a identidade visual), abre o app em `--self-test` e confere a sintaxe, os comandos e os parâmetros de todos os 42 scripts de PowerShell. Se qualquer etapa falhar, nada é publicado e o app de ninguém atualiza. Para rodar no seu PC: `.\tools\quality_gate.ps1`. As regras completas (o que é automático e o que conferir na mão antes de enviar) estão em [QUALITY.md](QUALITY.md).
+Todo commit passa por um portão automático antes de virar download: compila com as dependências travadas, roda os testes (inclusive um que confere se as cores do app batem com a identidade visual), abre o app em `--self-test` e confere a sintaxe, os comandos e os parâmetros de todos os 42 scripts de PowerShell. Se qualquer etapa falhar, nada é publicado e o app de ninguém atualiza. Para rodar no seu PC: `.\tools\quality_gate.ps1`. As regras completas (o que é automático e o que conferir na mão antes de enviar) estão no [QUALITY.md do Open Build](https://github.com/DaviSantosdonato/Open-Build/blob/main/QUALITY.md).
 
 ## Identidade visual
 
-As cores, cantos, sombras, letras e animações do app estão em [brand/](brand/): [BRAND.md](brand/BRAND.md) explica o estilo, e `tokens.json` / `tokens.css` trazem os valores prontos para usar em outros projetos (sites, outros apps). Os arquivos são gerados a partir do próprio código do app por `python tools/brand_tokens.py`, e um teste falha se os dois se separarem.
+A identidade visual e o padrão de qualidade de todos os projetos do Open World moram no **[Open Build](https://github.com/DaviSantosdonato/Open-Build)**: [BRAND.md](https://github.com/DaviSantosdonato/Open-Build/blob/main/brand/BRAND.md) explica o estilo, e `tokens.json` / `tokens.css` trazem as cores, cantos, sombras, letras e animações prontos para usar em sites e outros apps. As cores saem do próprio código deste app: depois de mudar uma, rode `python tools/brand_tokens.py` com o Open-Build clonado ao lado deste repositório. O teste `brand_tokens_match_app` trava a publicação se o app e o Open Build ficarem diferentes.
 
 ## Licença
 

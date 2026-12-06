@@ -27,11 +27,14 @@ jobs:
           git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
           $head = git rev-parse HEAD
           if ($head -ne "${{ github.sha }}") { Write-Host "main já avançou ($head); esta versão fica para o build seguinte"; exit 1 }
+      # the Open World identity, which the brand test compares with the app
+      - name: Baixar o Open Build
+        run: git clone --depth 1 https://github.com/DaviSantosdonato/Open-Build.git ../Open-Build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Compilar
         run: cargo build --release --locked
-      # QUALITY.md: if anything here fails, nothing below runs and nobody gets this version
+      # the quality standard (Open-Build/QUALITY.md): if anything here fails, nothing below runs and nobody gets this version
       - name: Portão de qualidade
         shell: pwsh
         run: ./tools/quality_gate.ps1

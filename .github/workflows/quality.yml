@@ -1,4 +1,4 @@
-# The quality gate (QUALITY.md) on pull requests and on branches other than main, so nothing broken
+# The quality gate (Open-Build/QUALITY.md) on pull requests and on branches other than main, so nothing broken
 # gets near main. main itself runs the same gate in release.yml before publishing.
 name: Portão de qualidade
 
@@ -27,11 +27,14 @@ jobs:
           # by name (branch or pull request), since fetching a SHA-256 id directly fails
           git fetch origin "${{ github.ref }}"
           git checkout --detach FETCH_HEAD
+      # the Open World identity, which the brand test compares with the app
+      - name: Baixar o Open Build
+        run: git clone --depth 1 https://github.com/DaviSantosdonato/Open-Build.git ../Open-Build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Compilar
         run: cargo build --release --locked
-      # QUALITY.md: if anything here fails, nothing below runs and nobody gets this version
+      # the quality standard (Open-Build/QUALITY.md): if anything here fails, nothing below runs and nobody gets this version
       - name: Portão de qualidade
         shell: pwsh
         run: ./tools/quality_gate.ps1

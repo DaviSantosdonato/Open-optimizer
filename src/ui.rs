@@ -822,8 +822,9 @@ pub fn draw_rect_outline(ui: &Ui, rect: Rect, color: Color32) {
 
 #[cfg(test)]
 mod brand {
-    //! The Open World identity (brand/tokens.json) must be exactly the app's palette: one source,
-    //! the same look in the app, the site and every future project.
+    //! The Open World identity (brand/tokens.json in the Open-Build repository) must be exactly the
+    //! app's palette: one source, the same look in the app, the site and every future project.
+    //! Open-Build is found at $OPEN_BUILD or next to this repository (CI clones it there).
     use super::*;
 
     fn hex(c: Color32) -> String {
@@ -832,12 +833,19 @@ mod brand {
 
     #[test]
     fn brand_tokens_match_app() {
-        let t: serde_json::Value = serde_json::from_str(include_str!("../brand/tokens.json")).expect("brand/tokens.json");
+        let dir = std::env::var_os("OPEN_BUILD").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("Open-Build"));
+        let Ok(text) = std::fs::read_to_string(dir.join("brand").join("tokens.json")) else {
+            // on GitHub it must be there; on a PC without the clone, say so and skip
+            assert!(std::env::var_os("CI").is_none(), "Open-Build não encontrado em {}", dir.display());
+            eprintln!("brand: pulado, clone https://github.com/DaviSantosdonato/Open-Build ao lado deste repositório");
+            return;
+        };
+        let t: serde_json::Value = serde_json::from_str(&text).expect("Open-Build/brand/tokens.json");
         for (mode, dark) in [("dark", true), ("light", false)] {
             let p = Pal::new(dark);
             let fields = [("bg", p.bg), ("bg2", p.bg2), ("sidebar", p.sidebar), ("surface", p.surface), ("surface_hover", p.surface_hover), ("surface_active", p.surface_active), ("hero", p.hero), ("input", p.input), ("border", p.border), ("border_strong", p.border_strong), ("text", p.text), ("text2", p.text2), ("text3", p.text3), ("disabled", p.disabled), ("primary", p.primary), ("primary_hover", p.primary_hover), ("primary_subtle", p.primary_subtle), ("primary_ink", p.primary_ink), ("success", p.success), ("success_subtle", p.success_subtle), ("success_ink", p.success_ink), ("warning", p.warning), ("warning_subtle", p.warning_subtle), ("warning_ink", p.warning_ink), ("danger", p.danger), ("danger_subtle", p.danger_subtle), ("danger_ink", p.danger_ink), ("high", p.high), ("booster", p.booster), ("chart3", p.chart3), ("chart5", p.chart5)];
             let json = t["color"][mode].as_object().expect("color.dark / color.light");
-            assert_eq!(json.len(), fields.len(), "brand/tokens.json ({mode}) tem outras cores que o app: rode python tools/brand_tokens.py");
+            assert_eq!(json.len(), fields.len(), "Open-Build/brand/tokens.json ({mode}) tem outras cores que o app: rode python tools/brand_tokens.py");
             for (k, c) in fields {
                 assert_eq!(json.get(k).and_then(|v| v.as_str()), Some(hex(c).as_str()), "{mode}.{k} diferente do app: rode python tools/brand_tokens.py");
             }

@@ -1,4 +1,4 @@
-﻿# O portão automático do padrão de qualidade (QUALITY.md, parte 1). Roda depois de
+﻿# O portão automático do padrão de qualidade (QUALITY.md do Open Build, parte 1). Roda depois de
 # `cargo build --release`; se qualquer etapa falhar, sai com erro e nada é publicado.
 # Uso local: .\tools\quality_gate.ps1   (no GitHub: release.yml e quality.yml)
 $root = Split-Path $PSScriptRoot -Parent

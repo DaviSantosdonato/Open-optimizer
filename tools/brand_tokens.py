@@ -1,16 +1,23 @@
-"""Gera brand/tokens.json e brand/tokens.css a partir da paleta do app (src/ui.rs, Pal::new).
+"""Gera brand/tokens.json e brand/tokens.css do Open Build a partir da paleta do app (src/ui.rs, Pal::new).
 
-O app é a fonte da verdade: mudou uma cor lá, rode `python tools/brand_tokens.py` e faça commit
-dos dois arquivos. O teste `brand_tokens_match_app` (cargo test) falha se eles ficarem diferentes.
+A identidade visual do Open World mora no repositório Open-Build
+(https://github.com/DaviSantosdonato/Open-Build); o app é a fonte da verdade das cores.
+Mudou uma cor no app: rode `python tools/brand_tokens.py [pasta do Open-Build]` (padrão: ../Open-Build,
+ao lado deste repositório) e faça commit dos dois arquivos lá. O teste `brand_tokens_match_app`
+(cargo test) falha se o app e o Open Build ficarem diferentes.
 """
 import json
 import math
 import re
 import struct
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = (ROOT / "src" / "ui.rs").read_text(encoding="utf-8")
+BUILD = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT.parent / "Open-Build"
+if not (BUILD / "brand").is_dir():
+    sys.exit(f"Não achei o Open-Build em {BUILD}: clone https://github.com/DaviSantosdonato/Open-Build ao lado deste repositório ou passe a pasta.")
 
 
 def f32(v):
@@ -47,7 +54,7 @@ def rgb(hexcolor):
 dark, light = palette(True), palette(False)
 p = rgb(dark["primary"])
 tokens = {
-    "$comment": "Identidade visual do Open World, tirada do Open Optimizer (src/ui.rs) por tools/brand_tokens.py. Não edite à mão: mude o app e gere de novo. O teste brand_tokens_match_app confere que os dois batem.",
+    "$comment": "Identidade visual do Open World (Open Build), tirada do Open Optimizer (src/ui.rs) pelo tools/brand_tokens.py de lá. Não edite à mão: mude o app e gere de novo. O teste brand_tokens_match_app do Open Optimizer confere que os dois batem.",
     "brand": {"name": "Open World", "tagline": "your universe, open source", "logo": "brand/logo.png"},
     "color": {"dark": dark, "light": light},
     "gradient": {
@@ -77,7 +84,7 @@ tokens = {
         "spring": {"stiffness": 480, "damping": 40, "mass": 1},
     },
 }
-(ROOT / "brand" / "tokens.json").write_text(json.dumps(tokens, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+(BUILD / "brand" / "tokens.json").write_text(json.dumps(tokens, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def css_vars(d):
@@ -85,7 +92,7 @@ def css_vars(d):
 
 
 t = tokens
-css = f"""/* Identidade visual do Open World. Gerado de brand/tokens.json por tools/brand_tokens.py: não edite à mão.
+css = f"""/* Identidade visual do Open World. Gerado de brand/tokens.json pelo tools/brand_tokens.py do Open Optimizer: não edite à mão.
    Uso: <link rel="stylesheet" href="tokens.css"> e <html data-theme="dark"> (padrão) ou "light". */
 :root, [data-theme="dark"] {{
 {css_vars(dark)}
@@ -127,5 +134,5 @@ body {{ background: var(--bg); color: var(--text); font: var(--text-body)/1.5 va
 .page-enter {{ animation: page-enter var(--dur-page) var(--ease-out-expo) both; }}
 @media (prefers-reduced-motion: reduce) {{ * {{ animation: none !important; transition: none !important; }} }}
 """
-(ROOT / "brand" / "tokens.css").write_text(css, encoding="utf-8")
+(BUILD / "brand" / "tokens.css").write_text(css, encoding="utf-8")
 print(f"ok: {len(dark)} cores no escuro, {len(light)} no claro")
