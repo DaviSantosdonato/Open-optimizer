@@ -3,6 +3,9 @@
 Otimizador de Windows gratuito e de código aberto, **com todas as opções liberadas**: sem conta, sem login e sem licença.
 Feito em Rust com [egui](https://github.com/emilk/egui).
 
+[![Licença: MIT OR Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-MIT%20%2F%20Apache--2.0-blue)](#licença)
+[![Download](https://img.shields.io/github/v/release/DaviSantosdonato/Open-optimizer?label=download)](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)
+
 ![Dashboard](docs/screenshots/dashboard.png)
 
 ## O que ele faz
@@ -20,6 +23,7 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 - **Debloat:** anúncios, telemetria e serviços parados, e remoção de apps que vêm de fábrica.
 - **Atualizações:** driver da placa de vídeo, programas desatualizados (winget) e drivers do Windows Update.
 - **Personalização:** visual do Windows com prévia ao vivo, e preferências.
+- **Leve e rápido:** abre na hora (a leitura do sistema roda em segundo plano, sem travar a janela) e se adapta ao tamanho da janela, de tela cheia a uma janela pequena de notebook.
 
 **Tudo é reversível:** antes de cada mudança o valor anterior é salvo no Histórico (`%APPDATA%\OpenOptimizer\history.json`) e pode ser desfeito, um por um ou tudo de uma vez. Um ponto de restauração do Windows é criado antes da primeira otimização.
 
@@ -49,7 +53,11 @@ Ao abrir, a logo aparece solta no meio da tela: um ponto azul surge, desenha o a
 |---|---|
 | ![Configurações](docs/screenshots/settings.png) | ![Menu aberto](docs/screenshots/menu-aberto.png) |
 
-O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele.
+| Licenças de código aberto | Janela pequena |
+|---|---|
+| ![Licenças](docs/screenshots/licencas.png) | ![Janela pequena](docs/screenshots/janela-pequena.png) |
+
+O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele. Os anéis e barras de medição seguem o desenho da logo: pontas arredondadas, o degradê azul e uma sombra suave no lugar do fundo preto. Em janelas estreitas, os cartões se reorganizam (4 lado a lado viram 2 × 2, e colunas viram uma só) para nada ficar espremido.
 
 ## Como usar
 
@@ -68,7 +76,7 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
 
 ### Opções de linha de comando
 
-- `--autostart`: abre minimizado e sem a animação de abertura (é como o Windows abre o app ao ligar o PC).
+- `--autostart`: abre direto na bandeja e sem a animação de abertura (é como o Windows abre o app ao ligar o PC).
 - `--screenshot arquivo.png`: abre, desenha a tela, salva uma imagem e fecha.
 - `--self-test`: lista o estado de cada ajuste sem mudar nada.
 - `--test-reads`: roda todas as leituras das telas (hardware, rede, apps, drivers…) sem mudar nada.
@@ -78,6 +86,14 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
   .\tools\check_scripts.ps1 scripts.txt
   ```
 - `--test-roundtrip <ids…>`: aplica e desfaz os ajustes dados e confere se o registro voltou exatamente ao que era.
+
+## Licença
+
+O Open Optimizer é código aberto, sob a licença **MIT** ou a **Apache 2.0**, à sua escolha ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Você pode usar, estudar, modificar e distribuir, inclusive em projetos comerciais, desde que mantenha o aviso de copyright.
+
+O programa usa 125 bibliotecas de código aberto de outros autores (egui, sysinfo, serde, image e outras), todas sob licenças permissivas (MIT, Apache 2.0, BSD, Zlib, ISC, Unicode). A lista completa, com a licença e os textos de cada uma, está em [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) e dentro do app em **Configurações › Licenças**. Para gerar a lista de novo depois de mudar as dependências: `python tools/third_party_licenses.py`.
+
+Salvo indicação em contrário, qualquer contribuição enviada para inclusão no projeto é licenciada como acima (MIT OR Apache-2.0), sem termos adicionais.
 
 ## Aviso
 

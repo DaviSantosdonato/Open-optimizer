@@ -82,8 +82,8 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Open Optimizer")
-        .with_inner_size([1360.0, std::env::var("OO_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(860.0)])
-        .with_min_inner_size([1040.0, 640.0])
+        .with_inner_size([std::env::var("OO_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(1360.0), std::env::var("OO_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(860.0)])
+        .with_min_inner_size([820.0, 560.0])
         .with_icon(std::sync::Arc::new(icon()));
     if boot {
         // it goes straight to the tray: don't take the focus from whatever the person opens first

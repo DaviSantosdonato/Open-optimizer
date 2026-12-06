@@ -27,6 +27,10 @@ pub struct State {
     pub loaded: bool,
     /// Turning "start with Windows" on or off: (wanted, first run, result).
     pub autostart_job: Option<Job<(bool, bool, Result<String, String>)>>,
+    /// Licenses tab: the search over the libraries, and which of the app's own license texts
+    /// is unfolded (0 none, 1 MIT, 2 Apache).
+    pub lic_search: String,
+    pub lic_text: u8,
 }
 
 /// At launch: the first run turns "start with Windows" on; later runs keep the boot entry
@@ -153,7 +157,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(24.0);
         ui.vertical(|ui| {
             ui.set_width((full_w - 204.0).clamp(400.0, 760.0));
-            let (title, hint) = SECTION_HINTS[app.set.tab.min(4)];
+            let (title, hint) = SECTION_HINTS[app.set.tab.min(SECTION_HINTS.len() - 1)];
             ui::section_label(ui, &p, title);
             ui.label(RichText::new(hint).size(13.0).color(p.text2));
             ui.add_space(12.0);
@@ -162,12 +166,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-const SECTIONS: &[(&str, &str)] = &[("🎨", "Geral"), ("👤", "Conta"), ("🖥", "Sistema"), ("🛡", "Segurança"), ("ℹ", "Sobre")];
+const SECTIONS: &[(&str, &str)] = &[("🎨", "Geral"), ("👤", "Conta"), ("🖥", "Sistema"), ("🛡", "Segurança"), ("©", "Licenças"), ("ℹ", "Sobre")];
 const SECTION_HINTS: &[(&str, &str)] = &[
     ("Geral", "Como o Open Optimizer aparece na sua tela: o tema das cores e o idioma da interface."),
     ("Conta e plano", "Sem conta e sem plano pago: tudo o que o app faz está liberado neste computador."),
     ("Informações do sistema", "Tudo que o Open Optimizer detectou neste computador, do processador ao plano de energia."),
     ("Segurança e histórico", "Sua rede de proteção: o ponto de restauração do Windows e cada ajuste que dá para desfazer."),
+    ("Licenças de código aberto", "O Open Optimizer é código aberto, e é feito sobre bibliotecas abertas de outros autores. Aqui está cada uma, com a sua licença."),
     ("Sobre o Open Optimizer", "Qual versão está instalada e onde ficam os dados do app."),
 ];
 
@@ -265,6 +270,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
         }
         3 => safety(app, ui),
+        4 => licenses(app, ui),
         _ => {
             ui::card(ui, &p, |ui| {
                 ui.horizontal(|ui| {
@@ -283,6 +289,162 @@ fn body(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
         }
     }
+}
+
+const LICENSE_MIT: &str = include_str!("../../LICENSE-MIT");
+const LICENSE_APACHE: &str = include_str!("../../LICENSE-APACHE");
+const THIRD_PARTY: &str = include_str!("../../THIRD_PARTY_LICENSES.md");
+/// name, version, license, repository (made by tools/third_party_licenses.py)
+const THIRD_PARTY_LIST: &str = include_str!("../../assets/third_party.tsv");
+const REPO: &str = "https://github.com/DaviSantosdonato/Open-optimizer";
+
+/// Short, friendly name of a license expression, for the pills.
+fn short_license(l: &str) -> &'static str {
+    let has = |k: &str| l.contains(k);
+    if has("MIT") && has("Apache") {
+        "MIT / Apache 2.0"
+    } else if has("MIT") {
+        "MIT"
+    } else if has("Apache") {
+        "Apache 2.0"
+    } else if has("Unicode") {
+        "Unicode"
+    } else if has("Zlib") {
+        "Zlib"
+    } else if has("BSD") {
+        "BSD"
+    } else if has("ISC") {
+        "ISC"
+    } else {
+        "Outra"
+    }
+}
+
+fn licenses(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.pal;
+    let rows: Vec<Vec<&str>> = THIRD_PARTY_LIST.lines().filter(|l| !l.is_empty()).map(|l| l.split('\t').collect()).collect();
+
+    // the app's own license
+    ui::card(ui, &p, |ui| {
+        ui.horizontal(|ui| {
+            ui::logo(ui, &p, 44.0);
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Open Optimizer é código aberto").size(16.0).family(bold()));
+                ui.horizontal(|ui| {
+                    ui::pill(ui, "MIT", p.success_ink, p.success_subtle);
+                    ui::pill(ui, "Apache 2.0", p.success_ink, p.success_subtle);
+                });
+            });
+        });
+        ui.add_space(6.0);
+        ui::muted(ui, &p, "Você pode usar, estudar, modificar e distribuir o Open Optimizer, inclusive em projetos comerciais, sob a licença MIT ou a Apache 2.0, como preferir. O código inteiro está no GitHub, para qualquer pessoa conferir o que o app faz.");
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui::pill_btn(ui, &p, "Ver o código no GitHub", true).clicked() {
+                win::open_url(REPO);
+            }
+            let mit = if app.set.lic_text == 1 { "Ocultar texto MIT" } else { "Ler licença MIT" };
+            if ui::ghost_btn(ui, &p, mit, true).clicked() {
+                app.set.lic_text = if app.set.lic_text == 1 { 0 } else { 1 };
+            }
+            let apache = if app.set.lic_text == 2 { "Ocultar texto Apache" } else { "Ler licença Apache 2.0" };
+            if ui::ghost_btn(ui, &p, apache, true).clicked() {
+                app.set.lic_text = if app.set.lic_text == 2 { 0 } else { 2 };
+            }
+        });
+        if app.set.lic_text != 0 {
+            ui.add_space(8.0);
+            let text = if app.set.lic_text == 1 { LICENSE_MIT } else { LICENSE_APACHE };
+            egui::Frame::new()
+                .fill(p.input)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().id_salt(("lic-text", app.set.lic_text)).max_height(260.0).show(ui, |ui| {
+                        ui.label(RichText::new(text).monospace().size(11.5).color(p.text2));
+                    });
+                });
+        }
+    });
+    ui.add_space(10.0);
+
+    // the libraries it is built on
+    ui::card(ui, &p, |ui| {
+        ui::title(ui, &p, "Bibliotecas de código aberto");
+        ui::muted(ui, &p, &format!("O app inclui {} bibliotecas de outros autores. Cada uma continua sob a licença de quem a criou; todas permitem o uso livre, desde que os créditos acompanhem o programa, como aqui.", rows.len()));
+        ui.add_space(8.0);
+        // how many under each license
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for r in &rows {
+            let k = short_license(r.get(2).copied().unwrap_or(""));
+            match counts.iter_mut().find(|(n, _)| *n == k) {
+                Some(c) => c.1 += 1,
+                None => counts.push((k, 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1));
+        ui.horizontal_wrapped(|ui| {
+            for (k, n) in &counts {
+                ui::pill(ui, &format!("{k} · {n}"), p.text2, p.surface_hover);
+            }
+        });
+        ui.add_space(10.0);
+        ui::search_box(ui, &p, &mut app.set.lic_search, "Buscar biblioteca ou licença", 260.0);
+        ui.add_space(6.0);
+        let q = app.set.lic_search.trim().to_lowercase();
+        let mut shown = 0;
+        for (i, r) in rows.iter().enumerate() {
+            let (name, ver, lic, repo) = (r[0], r.get(1).copied().unwrap_or(""), r.get(2).copied().unwrap_or(""), r.get(3).copied().unwrap_or(""));
+            if !q.is_empty() && !name.to_lowercase().contains(&q) && !lic.to_lowercase().contains(&q) {
+                continue;
+            }
+            shown += 1;
+            let w = ui.available_width();
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(ui.id().with(("lib", i)), resp.hovered(), 0.15);
+            if hov > 0.0 {
+                ui.painter().rect_filled(rect, egui::CornerRadius::same(8), p.surface_hover.gamma_multiply(hov));
+            }
+            let painter = ui.painter();
+            let name_g = painter.layout_no_wrap(name.to_string(), egui::FontId::new(13.5, bold()), ui::lerp_color(p.text, p.primary, hov));
+            let name_w = name_g.size().x;
+            painter.galley(rect.left_center() + egui::vec2(10.0, -name_g.size().y / 2.0), name_g, p.text);
+            painter.text(rect.left_center() + egui::vec2(18.0 + name_w, 0.0), egui::Align2::LEFT_CENTER, ver, egui::FontId::proportional(12.0), p.text3);
+            // license pill on the right
+            let pill = painter.layout_no_wrap(short_license(lic).to_string(), egui::FontId::new(11.5, bold()), p.text2);
+            let pr = egui::Rect::from_center_size(rect.right_center() - egui::vec2(10.0 + pill.size().x / 2.0 + 10.0, 0.0), pill.size() + egui::vec2(20.0, 8.0));
+            painter.rect_filled(pr, egui::CornerRadius::same(255), p.surface_hover);
+            painter.galley(pr.center() - pill.size() / 2.0, pill, p.text2);
+            if i + 1 < rows.len() {
+                painter.hline(rect.x_range().shrink(10.0), rect.bottom(), egui::Stroke::new(1.0, p.border.gamma_multiply(0.5)));
+            }
+            let resp = resp.on_hover_text(if repo.is_empty() { lic.to_string() } else { format!("{lic}\n{repo}") });
+            if !repo.is_empty() {
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.clicked() {
+                    win::open_url(repo);
+                }
+            }
+        }
+        if shown == 0 {
+            ui.add_space(6.0);
+            ui::faint(ui, &p, "Nenhuma biblioteca com esse nome.");
+        }
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui::ghost_btn(ui, &p, "Abrir os textos completos das licenças", true).clicked() {
+                let path = engine::data_dir().join("THIRD_PARTY_LICENSES.txt");
+                let _ = std::fs::create_dir_all(engine::data_dir());
+                if std::fs::write(&path, THIRD_PARTY).is_ok() {
+                    let _ = std::process::Command::new("notepad.exe").arg(&path).spawn();
+                }
+            }
+        });
+        ui::faint(ui, &p, "As fontes Segoe UI da interface são do próprio Windows e não vêm com o programa.");
+    });
 }
 
 fn safety(app: &mut App, ui: &mut egui::Ui) {

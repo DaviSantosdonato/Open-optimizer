@@ -225,27 +225,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // live
     ui::section_label(ui, &p, "Ao vivo");
     ui.add_space(4.0);
-    ui.columns(4, |cols| {
-        let cpu: Vec<f32> = app.live.cpu.iter().copied().collect();
-        let mem: Vec<f32> = app.live.mem.iter().copied().collect();
-        let ping: Vec<f32> = app.live.ping.iter().copied().collect();
-        live_card(&mut cols[0], &p, "CPU", &format!("{:.0}%", cpu.last().copied().unwrap_or(0.0)), &cpu, 100.0, p.primary, &range(&cpu, "%"));
-        let used = app.live.sys.used_memory();
-        let total = app.live.sys.total_memory();
-        live_card(&mut cols[1], &p, "Memória", &format!("{:.0}%", app.live.mem_pct()), &mem, 100.0, p.chart5, &format!("{} de {}", ui::fmt_bytes(used), ui::fmt_bytes(total)));
-        let (dt, df) = app.live.system_disk().unwrap_or((0, 0));
-        let used_pct = if dt > 0 { (dt - df) as f32 / dt as f32 * 100.0 } else { 0.0 };
-        ui::card(&mut cols[2], &p, |ui| {
-            ui::faint(ui, &p, "Disco");
-            ui.label(RichText::new(format!("{used_pct:.0}%")).size(24.0).family(bold()));
-            ui::progress(ui, &p, used_pct / 100.0, if used_pct > 90.0 { p.danger } else { p.chart3 }, 8.0);
-            ui.add_space(4.0);
-            ui::faint(ui, &p, &format!("{} livres de {}", ui::fmt_bytes(df), ui::fmt_bytes(dt)));
-        });
-        let last = ping.last().copied();
-        let maxp = ping.iter().copied().fold(50.0f32, f32::max);
-        live_card(
-            &mut cols[3],
+    let cpu: Vec<f32> = app.live.cpu.iter().copied().collect();
+    let mem: Vec<f32> = app.live.mem.iter().copied().collect();
+    let ping: Vec<f32> = app.live.ping.iter().copied().collect();
+    let used = app.live.sys.used_memory();
+    let total = app.live.sys.total_memory();
+    let mem_pct = app.live.mem_pct();
+    let (dt, df) = app.live.system_disk().unwrap_or((0, 0));
+    let used_pct = if dt > 0 { (dt - df) as f32 / dt as f32 * 100.0 } else { 0.0 };
+    let last = ping.last().copied();
+    let maxp = ping.iter().copied().fold(50.0f32, f32::max);
+    ui::responsive_columns(ui, 4, 190.0, |ui, col| match col {
+        0 => live_card(ui, &p, "CPU", &format!("{:.0}%", cpu.last().copied().unwrap_or(0.0)), &cpu, 100.0, p.primary, &range(&cpu, "%")),
+        1 => live_card(ui, &p, "Memória", &format!("{mem_pct:.0}%"), &mem, 100.0, p.chart5, &format!("{} de {}", ui::fmt_bytes(used), ui::fmt_bytes(total))),
+        2 => {
+            ui::card(ui, &p, |ui| {
+                ui::faint(ui, &p, "Disco");
+                ui.label(RichText::new(format!("{used_pct:.0}%")).size(24.0).family(bold()));
+                ui::progress(ui, &p, used_pct / 100.0, if used_pct > 90.0 { p.danger } else { p.chart3 }, 8.0);
+                ui.add_space(4.0);
+                ui::faint(ui, &p, &format!("{} livres de {}", ui::fmt_bytes(df), ui::fmt_bytes(dt)));
+            });
+        }
+        _ => live_card(
+            ui,
             &p,
             "Ping",
             &last.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "—".into()),
@@ -253,13 +256,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             maxp,
             p.success,
             &if ping.is_empty() { "DNS não respondeu".to_string() } else { range(&ping, " ms") },
-        );
+        ),
     });
     ui.add_space(14.0);
 
     // profile + path to 100
-    ui.columns(2, |cols| {
-        ui::card(&mut cols[0], &p, |ui| {
+    ui::responsive_columns(ui, 2, 360.0, |ui, col| {
+        if col == 0 {
+        ui::card(ui, &p, |ui| {
             ui::title(ui, &p, "Perfil da pontuação");
             let weakest = cats.iter().min_by(|a, b| a.value.partial_cmp(&b.value).unwrap()).map(|c| c.label).unwrap_or("");
             ui::faint(ui, &p, &format!("Mais fraco: {weakest}"));
@@ -267,7 +271,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let vals: Vec<f32> = cats.iter().map(|c| c.value).collect();
             ui.vertical_centered(|ui| ui::radar(ui, &p, 250.0, &labels, &vals));
         });
-        ui::card(&mut cols[1], &p, |ui| {
+        } else {
+        ui::card(ui, &p, |ui| {
             ui::title(ui, &p, "Como chegar a 100");
             let missing = 100u32.saturating_sub(sc);
             ui::faint(ui, &p, &if missing == 0 { "Nota máxima, nada a somar".to_string() } else { format!("Faltam {missing} pontos para 100") });
@@ -298,12 +303,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.page = g;
             }
         });
+        }
     });
     ui.add_space(14.0);
 
     // quick actions + system
-    ui.columns(2, |cols| {
-        ui::card(&mut cols[0], &p, |ui| {
+    ui::responsive_columns(ui, 2, 340.0, |ui, col| {
+        if col == 0 {
+        ui::card(ui, &p, |ui| {
             ui::title(ui, &p, "Ações rápidas");
             ui.add_space(4.0);
             let mut goto = None;
@@ -331,7 +338,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.page = g;
             }
         });
-        ui::card(&mut cols[1], &p, |ui| {
+        } else {
+        ui::card(ui, &p, |ui| {
             ui::title(ui, &p, "Seu PC");
             ui.add_space(4.0);
             let i = &app.info;
@@ -342,6 +350,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let (a, n) = app.count_in(&FPS_CATEGORIES.iter().map(|c| c.id).collect::<Vec<_>>());
             kv(ui, &p, "FPS Boost", &format!("{a} de {n} ajustes aplicados"));
         });
+        }
     });
 }
 

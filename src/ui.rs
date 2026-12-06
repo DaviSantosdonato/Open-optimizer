@@ -391,35 +391,205 @@ pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
-pub fn progress(ui: &mut Ui, p: &Pal, frac: f32, color: Color32, height: f32) {
+/// `n` panels side by side when each can be at least `min_w` wide; otherwise in rows of as many as
+/// fit (4 panels become 2 x 2, then one per row). `add(ui, i)` fills panel `i`.
+pub fn responsive_columns(ui: &mut Ui, n: usize, min_w: f32, mut add: impl FnMut(&mut Ui, usize)) {
+    let gap = ui.spacing().item_spacing.x;
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
-    let r = (height / 2.0) as u8;
-    ui.painter().rect_filled(rect, CornerRadius::same(r), p.bg2);
-    let mut f = rect;
-    f.set_width((w * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { height } else { 0.0 }));
-    if frac > 0.0 {
-        ui.painter().rect_filled(f, CornerRadius::same(r), color);
+    let mut per_row = (((w + gap) / (min_w + gap)).floor() as usize).clamp(1, n);
+    // even rows: never 3 + 1
+    while n % per_row != 0 {
+        per_row -= 1;
+    }
+    let mut i = 0;
+    while i < n {
+        ui.columns(per_row, |cols| {
+            for (j, col) in cols.iter_mut().enumerate() {
+                add(col, i + j);
+            }
+        });
+        i += per_row;
+        if i < n {
+            ui.add_space(gap.max(10.0));
+        }
     }
 }
 
-/// Ring gauge with a big number in the middle.
+/// The two ends of a gauge's gradient. The brand blue gets the logo's own gradient (light cyan to
+/// deep blue); other colors (green, amber, red...) go from a lighter to a deeper shade of themselves.
+pub fn gauge_colors(p: &Pal, color: Color32) -> (Color32, Color32) {
+    if color == p.primary {
+        (Color32::from_rgb(56, 200, 255), Color32::from_rgb(29, 78, 216))
+    } else {
+        (lerp_color(color, Color32::WHITE, 0.32), lerp_color(color, Color32::BLACK, 0.16))
+    }
+}
+
+/// Color at `pos` of a diagonal gradient over `area` (top-left `a` to bottom-right `b`), as in the logo.
+fn diagonal(area: Rect, a: Color32, b: Color32, pos: Pos2) -> Color32 {
+    let t = ((pos.x - area.left()) + (pos.y - area.top())) / (area.width() + area.height()).max(1.0);
+    lerp_color(a, b, t.clamp(0.0, 1.0))
+}
+
+/// A band along the centerline `pts` (each with its unit normal), `width` wide, with round ends
+/// and the logo's diagonal gradient over `area`. It is tessellated as one shape with its own
+/// soft edge, so the round ends join the band without any seam.
+fn gradient_stroke(painter: &egui::Painter, pts: &[Pos2], normals: &[Vec2], width: f32, area: Rect, a: Color32, b: Color32) {
+    let n = pts.len();
+    if n == 0 {
+        return;
+    }
+    let h = width / 2.0;
+    let col = |q: Pos2| diagonal(area, a, b, q);
+    if n < 2 || (pts[n - 1] - pts[0]).length() < 0.01 {
+        painter.circle_filled(pts[0], h, col(pts[0]));
+        return;
+    }
+    let feather = 1.0 / painter.ctx().pixels_per_point();
+    // the outline, walked once around: outer side, end cap, inner side backwards, start cap
+    let mut ring: Vec<(Pos2, Vec2)> = Vec::new();
+    let cap = |center: Pos2, from: Vec2, toward: Vec2, out: &mut Vec<(Pos2, Vec2)>| {
+        let m = 14;
+        for k in 1..m {
+            let f = std::f32::consts::PI * k as f32 / m as f32;
+            let u = from * f.cos() + toward * f.sin();
+            out.push((center + u * h, u));
+        }
+    };
+    for i in 0..n {
+        ring.push((pts[i] + normals[i] * h, normals[i]));
+    }
+    let t_end = (pts[n - 1] - pts[n - 2]).normalized();
+    cap(pts[n - 1], normals[n - 1], t_end, &mut ring);
+    for i in (0..n).rev() {
+        ring.push((pts[i] - normals[i] * h, -normals[i]));
+    }
+    let t0 = (pts[1] - pts[0]).normalized();
+    cap(pts[0], -normals[0], -t0, &mut ring);
+
+    let mut mesh = egui::Mesh::default();
+    // solid body: the band as quads, each cap as a fan around its center
+    for i in 0..n {
+        mesh.colored_vertex(pts[i] + normals[i] * (h - feather / 2.0), col(pts[i] + normals[i] * h));
+        mesh.colored_vertex(pts[i] - normals[i] * (h - feather / 2.0), col(pts[i] - normals[i] * h));
+    }
+    for i in 0..n as u32 - 1 {
+        let (o0, i0, o1, i1) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
+        mesh.add_triangle(o0, o1, i1);
+        mesh.add_triangle(o0, i1, i0);
+    }
+    for (center, from, toward) in [(pts[n - 1], normals[n - 1], t_end), (pts[0], -normals[0], -t0)] {
+        let c_idx = mesh.vertices.len() as u32;
+        mesh.colored_vertex(center, col(center));
+        let m = 14;
+        for k in 0..=m {
+            let f = std::f32::consts::PI * k as f32 / m as f32;
+            let u = from * f.cos() + toward * f.sin();
+            mesh.colored_vertex(center + u * (h - feather / 2.0), col(center + u * h));
+        }
+        for k in 0..m as u32 {
+            mesh.add_triangle(c_idx, c_idx + 1 + k, c_idx + 2 + k);
+        }
+    }
+    // soft edge all around: from the solid color to transparent over one pixel
+    let base = mesh.vertices.len() as u32;
+    for (q, nrm) in &ring {
+        let c = col(*q);
+        mesh.colored_vertex(*q - *nrm * (feather / 2.0), c);
+        mesh.colored_vertex(*q + *nrm * (feather / 2.0), Color32::TRANSPARENT);
+    }
+    let len = ring.len() as u32;
+    for j in 0..len {
+        let k = (j + 1) % len;
+        let (a0, a1, b0, b1) = (base + 2 * j, base + 2 * j + 1, base + 2 * k, base + 2 * k + 1);
+        mesh.add_triangle(a0, b0, b1);
+        mesh.add_triangle(a0, b1, a1);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Strength of the soft shadow under gauges (stronger on the dark theme, where it must show).
+fn shadow_alpha(p: &Pal) -> f32 {
+    if p.dark { 0.55 } else { 0.16 }
+}
+
+/// A soft, blurred shadow along a circle, in place of a solid track: darkest along the circle
+/// and fading out on both sides, slightly below it like a real shadow.
+fn soft_ring(painter: &egui::Painter, p: &Pal, c: Pos2, r: f32, th: f32) {
+    let c = c + Vec2::new(0.0, th * 0.22);
+    let sigma = th * 0.75;
+    let reach = th * 1.7;
+    let rows = 14;
+    let segs = 160;
+    let peak = shadow_alpha(p);
+    let mut mesh = egui::Mesh::default();
+    for s in 0..=segs {
+        let ang = std::f32::consts::TAU * s as f32 / segs as f32;
+        let d = Vec2::new(ang.cos(), ang.sin());
+        for k in 0..=rows {
+            let off = -reach + 2.0 * reach * k as f32 / rows as f32;
+            let a = peak * (-(off / sigma).powi(2)).exp();
+            mesh.colored_vertex(c + d * (r + off), Color32::from_black_alpha((a * 255.0) as u8));
+        }
+    }
+    let w = rows as u32 + 1;
+    for s in 0..segs as u32 {
+        for k in 0..rows as u32 {
+            let (a0, a1, b0, b1) = (s * w + k, s * w + k + 1, (s + 1) * w + k, (s + 1) * w + k + 1);
+            mesh.add_triangle(a0, b0, b1);
+            mesh.add_triangle(a0, b1, a1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Progress bar: a soft shadow for the track and a rounded fill in the logo's gradient.
+pub fn progress(ui: &mut Ui, p: &Pal, frac: f32, color: Color32, height: f32) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
+    let r = (height / 2.0).round() as u8;
+    let painter = ui.painter();
+    let shadow = egui::epaint::Shadow {
+        offset: [0, (height * 0.25).round() as i8],
+        blur: (height * 1.6).round().clamp(4.0, 30.0) as u8,
+        spread: 0,
+        color: Color32::from_black_alpha((shadow_alpha(p) * 255.0) as u8),
+    };
+    painter.add(shadow.as_shape(rect.shrink2(Vec2::new(height * 0.2, 0.0)), CornerRadius::same(r)));
+    let frac = frac.clamp(0.0, 1.0);
+    if frac > 0.0 {
+        let (a, b) = gauge_colors(p, color);
+        let y = rect.center().y;
+        let x0 = rect.left() + height / 2.0;
+        let x1 = (rect.left() + w * frac - height / 2.0).max(x0);
+        let pts = [Pos2::new(x0, y), Pos2::new(x1, y)];
+        let up = Vec2::new(0.0, -1.0);
+        gradient_stroke(painter, &pts, &[up, up], height, rect, a, b);
+    }
+}
+
+/// Ring gauge with a big number in the middle, drawn like the logo: a soft track and an arc with
+/// round ends in a diagonal gradient.
 pub fn ring(ui: &mut Ui, p: &Pal, size: f32, frac: f32, color: Color32, big: &str, small: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let c = rect.center();
-    let r = size / 2.0 - 8.0;
+    let th = (size * 0.085).max(6.0);
+    let r = size / 2.0 - th / 2.0 - 2.0;
     let painter = ui.painter();
-    painter.circle_stroke(c, r, Stroke::new(10.0, p.bg2));
-    let n = 96;
-    let end = (frac.clamp(0.0, 1.0) * n as f32) as usize;
-    if end > 0 {
-        let pts: Vec<Pos2> = (0..=end)
+    soft_ring(painter, p, c, r, th);
+    let frac = frac.clamp(0.0, 1.0);
+    if frac > 0.002 {
+        let (a, b) = gauge_colors(p, color);
+        let n = ((frac * 160.0) as usize).max(2);
+        let dirs: Vec<Vec2> = (0..=n)
             .map(|i| {
-                let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / n as f32) * std::f32::consts::TAU;
-                c + Vec2::new(a.cos(), a.sin()) * r
+                let ang = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU * i as f32 / n as f32;
+                Vec2::new(ang.cos(), ang.sin())
             })
             .collect();
-        painter.add(Shape::line(pts, Stroke::new(10.0, color)));
+        let pts: Vec<Pos2> = dirs.iter().map(|d| c + *d * r).collect();
+        let area = Rect::from_center_size(c, Vec2::splat(2.0 * r));
+        gradient_stroke(painter, &pts, &dirs, th, area, a, b);
     }
     painter.text(c - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, big, FontId::proportional(size * 0.26), p.text);
     painter.text(c + Vec2::new(0.0, size * 0.17), Align2::CENTER_CENTER, small, FontId::proportional(12.0), p.text3);
@@ -430,10 +600,12 @@ pub fn sparkline(ui: &mut Ui, p: &Pal, values: &[f32], max: f32, color: Color32,
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(8), p.bg2);
+    // no box behind it: a faint baseline, and the line in the logo's gradient over a soft fill
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.border.gamma_multiply(0.6)));
     if values.len() < 2 {
         return;
     }
+    let (ga, gb) = gauge_colors(p, color);
     let n = values.len();
     let pts: Vec<Pos2> = values
         .iter()
@@ -450,9 +622,18 @@ pub fn sparkline(ui: &mut Ui, p: &Pal, values: &[f32], max: f32, color: Color32,
     // simple vertical strips for the area (convex-safe)
     for win in pts.windows(2) {
         let quad = vec![win[0], win[1], Pos2::new(win[1].x, rect.bottom()), Pos2::new(win[0].x, rect.bottom())];
-        painter.add(Shape::convex_polygon(quad, color.gamma_multiply(0.18), Stroke::NONE));
+        let mut m = egui::Mesh::default();
+        let top = |q: Pos2| diagonal(rect, ga, gb, q).gamma_multiply(0.22);
+        m.colored_vertex(quad[0], top(quad[0]));
+        m.colored_vertex(quad[1], top(quad[1]));
+        m.colored_vertex(quad[2], Color32::TRANSPARENT);
+        m.colored_vertex(quad[3], Color32::TRANSPARENT);
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        painter.add(Shape::mesh(m));
     }
-    painter.add(Shape::line(pts, Stroke::new(2.0, color)));
+    let stroke = egui::epaint::PathStroke::new_uv(2.2, move |_, q| diagonal(rect, ga, gb, q));
+    painter.add(Shape::line(pts, stroke));
 }
 
 /// Radar chart for the score profile.

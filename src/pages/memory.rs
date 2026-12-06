@@ -91,8 +91,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let avail = app.live.sys.available_memory();
     let pct = app.live.mem_pct();
     let (pressure, color) = if pct < 60.0 { ("Tranquila", p.success) } else if pct < 80.0 { ("Moderada", p.warning) } else { ("Alta", p.danger) };
-    ui.columns(2, |cols| {
-        ui::card(&mut cols[0], &p, |ui| {
+    ui::responsive_columns(ui, 2, 340.0, |ui, col| {
+        if col == 0 {
+        ui::card(ui, &p, |ui| {
             ui.horizontal(|ui| {
                 ui::ring(ui, &p, 130.0, pct / 100.0, color, &format!("{pct:.0}%"), "em uso");
                 ui.vertical(|ui| {
@@ -111,7 +112,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let mem: Vec<f32> = app.live.mem.iter().copied().collect();
             ui::sparkline(ui, &p, &mem, 100.0, p.chart5, 60.0);
         });
-        ui::card(&mut cols[1], &p, |ui| {
+        } else {
+        ui::card(ui, &p, |ui| {
             ui::title(ui, &p, "Liberar Memória");
             ui::muted(ui, &p, "Reduz a memória usada pelos programas abertos e libera o cache do sistema. Não fecha nada e não altera configurações.");
             ui.add_space(8.0);
@@ -139,6 +141,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
+        }
     });
     ui.add_space(12.0);
     let groups = grouped(app);

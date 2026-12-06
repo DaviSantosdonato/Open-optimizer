@@ -154,8 +154,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .find(|(_, a, b)| info.dns.iter().any(|d| d == a || d == b))
         .map(|(n, _, _)| n.to_string());
 
-    ui.columns(2, |cols| {
-        ui::card(&mut cols[0], &p, |ui| {
+    ui::responsive_columns(ui, 2, 340.0, |ui, col| {
+        if col == 0 {
+        ui::card(ui, &p, |ui| {
             ui::section_label(ui, &p, "DNS em uso");
             let label = current_name.clone().unwrap_or_else(|| if info.dns.is_empty() { "Lendo…".into() } else if info.dhcp { "Automático".into() } else { "Personalizado".into() });
             ui.label(RichText::new(label).size(24.0).family(bold()));
@@ -186,7 +187,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
-        ui::card(&mut cols[1], &p, |ui| {
+        } else {
+        ui::card(ui, &p, |ui| {
             ui::section_label(ui, &p, "Rota da conexão");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -224,25 +226,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui::faint(ui, &p, m);
             }
         });
+        }
     });
     ui.add_space(12.0);
 
     ui::card(ui, &p, |ui| {
+        let wide = ui.available_width() > 860.0;
+        let mut buttons = |ui: &mut egui::Ui, app: &mut App| {
+            let running = app.net.bench_job.is_some();
+            if ui::primary_btn(ui, &p, if running { "Analisando…" } else { "Analisar DNS" }, !running).clicked() {
+                start_bench(app, &ctx);
+            }
+            if ui::ghost_btn(ui, &p, "Restaurar DNS automático", app.net.switch_job.is_none()).clicked() {
+                switch_dns(app, &ctx, None);
+            }
+        };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui::title(ui, &p, "Benchmark DNS");
                 ui::faint(ui, &p, "Ping até cada servidor DNS: o atraso que você sente ao abrir sites e conectar em jogos.");
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let running = app.net.bench_job.is_some();
-                if ui::primary_btn(ui, &p, if running { "Analisando…" } else { "Analisar DNS" }, !running).clicked() {
-                    start_bench(app, &ctx);
-                }
-                if ui::ghost_btn(ui, &p, "Restaurar DNS automático", app.net.switch_job.is_none()).clicked() {
-                    switch_dns(app, &ctx, None);
-                }
-            });
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| buttons(ui, app));
+            }
         });
+        if !wide {
+            // narrow window: the buttons get a row of their own
+            ui.add_space(6.0);
+            ui.horizontal(|ui| buttons(ui, app));
+        }
         ui.horizontal(|ui| {
             if ui.checkbox(&mut app.settings.flush_dns_after, "Limpar DNS após aplicar").changed() {
                 app.settings.save();

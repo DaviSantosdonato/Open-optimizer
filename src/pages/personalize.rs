@@ -68,11 +68,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
         ui.add_space(10.0);
-        ui.columns(2, |cols| {
-            tweaks::group_card(app, &mut cols[0], "Desempenho", "Menos efeitos para a interface responder mais rápido", VISUAL_PERF);
-            cols[0].add_space(10.0);
-            tweaks::group_card(app, &mut cols[0], "Aparência", "Cores, tema e disposição, sem efeito no desempenho", VISUAL_LOOK);
-            preview(app, &mut cols[1]);
+        ui::responsive_columns(ui, 2, 400.0, |ui, col| {
+            if col == 0 {
+                tweaks::group_card(app, ui, "Desempenho", "Menos efeitos para a interface responder mais rápido", VISUAL_PERF);
+                ui.add_space(10.0);
+                tweaks::group_card(app, ui, "Aparência", "Cores, tema e disposição, sem efeito no desempenho", VISUAL_LOOK);
+            } else {
+                preview(app, ui);
+            }
         });
     } else {
         tweaks::group_card(app, ui, "Comportamento", "Login, Explorer e teclado, do jeito que você prefere. Não entram na Pontuação de Desempenho.", PREFS);

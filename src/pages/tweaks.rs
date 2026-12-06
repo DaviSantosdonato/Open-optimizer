@@ -155,7 +155,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, applied: usize, total: usize, pending_
                     ui.add_space(4.0);
                     ui.label(RichText::new("Cada mudança guarda o valor anterior e pode ser desfeita no Histórico. O ponto de restauração é criado uma única vez.").size(13.0).color(p.text2));
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         dot_stat(ui, &p, p.success, &format!("{applied} aplicados"));
                         dot_stat(ui, &p, p.primary, &format!("{} sem risco por aplicar", pending_low.len()));
                         dot_stat(ui, &p, p.warning, &format!("{} com trade-off", pending_all - pending_low.len()));

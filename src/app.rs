@@ -155,12 +155,20 @@ pub struct Live {
     last: f64,
     last_procs: f64,
     pub freed_session: u64,
+    /// The process list is read on a thread of its own (it takes tens of milliseconds, which
+    /// would make the window stutter): two System values take turns, one shown while the other
+    /// is being refreshed.
+    spare: Option<System>,
+    proc_tx: std::sync::mpsc::Sender<System>,
+    proc_rx: Receiver<System>,
+    force_procs: bool,
 }
 
 impl Live {
     fn new(ctx: &egui::Context) -> Self {
+        // No CPU refresh here: sysinfo's CPU counters take over a second to set up on Windows, and
+        // the CPU chart reads its own (win::cpu_percent).
         let mut sys = System::new().expect("sysinfo");
-        sys.refresh_cpu_usage();
         sys.refresh_memory();
         let (tx, rx) = channel();
         let c = ctx.clone();
@@ -172,7 +180,27 @@ impl Live {
             c.request_repaint();
             std::thread::sleep(std::time::Duration::from_secs(4));
         });
+        let (proc_tx, work_rx) = channel::<System>();
+        let (done_tx, proc_rx) = channel::<System>();
+        let c = ctx.clone();
+        std::thread::Builder::new()
+            .name("processes".into())
+            .spawn(move || {
+                for mut s in work_rx {
+                    s.refresh_processes(ProcessesToUpdate::All, true);
+                    s.refresh_memory();
+                    if done_tx.send(s).is_err() {
+                        break;
+                    }
+                    c.request_repaint();
+                }
+            })
+            .expect("thread");
         Live {
+            spare: System::new().ok(),
+            proc_tx,
+            proc_rx,
+            force_procs: true,
             sys,
             disks: Disks::new_with_refreshed_list().expect("sysinfo"),
             cpu: VecDeque::new(),
@@ -198,9 +226,15 @@ impl Live {
             let pct = self.mem_pct();
             push(&mut self.mem, pct, 60);
         }
-        if want_procs && now - self.last_procs >= 2.5 {
+        while let Ok(s) = self.proc_rx.try_recv() {
+            self.spare = Some(std::mem::replace(&mut self.sys, s));
+        }
+        if (self.force_procs || (want_procs && now - self.last_procs >= 2.5))
+            && let Some(s) = self.spare.take()
+        {
             self.last_procs = now;
-            self.sys.refresh_processes(ProcessesToUpdate::All, true);
+            self.force_procs = false;
+            let _ = self.proc_tx.send(s);
         }
     }
 
@@ -209,8 +243,9 @@ impl Live {
         (self.sys.used_memory() as f64 / t as f64 * 100.0) as f32
     }
 
+    /// Read the process list again as soon as possible (it arrives a moment later).
     pub fn refresh_procs_now(&mut self) {
-        self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        self.force_procs = true;
     }
 
     pub fn system_disk(&self) -> Option<(u64, u64)> {
@@ -277,17 +312,14 @@ fn read_sysinfo(sys: &System) -> SysInfo {
         os = os.replace("Windows 10", "Windows 11");
     }
     let disp = win::reg_string(Hive::Hklm, nt, "DisplayVersion").unwrap_or_default();
-    let cpu = sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
+    // CPU name and threads without sysinfo's CPU list (slow to read, see Live::new)
+    let cpu = win::reg_string(Hive::Hklm, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default();
     SysInfo {
         os,
         build: format!("{disp} (build {build})"),
-        cpu: if cpu.is_empty() {
-            win::reg_string(Hive::Hklm, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default()
-        } else {
-            cpu
-        },
+        cpu: cpu.trim().to_string(),
         cores: System::physical_core_count().ok().unwrap_or(0),
-        threads: sys.cpus().len(),
+        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
         ram: sys.total_memory(),
         host: System::host_name().unwrap_or_default(),
         ..Default::default()
@@ -405,7 +437,6 @@ impl App {
         let history = History::load();
         let statuses = engine::statuses(&tweaks, &history);
         let mut live = Live::new(&cc.egui_ctx);
-        live.sys.refresh_cpu_all();
         let info = read_sysinfo(&live.sys);
         let gpu_job = Some(Job::spawn(&cc.egui_ctx, || {
             let out = win::ps("Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI*' } | Sort-Object AdapterRAM -Descending | Select-Object -First 1 | ForEach-Object { \"$($_.Name)|$($_.DriverVersion)|$($_.AdapterRAM)\" }").unwrap_or_default();
@@ -495,10 +526,16 @@ impl App {
                 "cleanup" => Page::Cleanup,
                 "network" => Page::Network,
                 "settings" => Page::Settings,
+                "processes" => Page::Processes,
+                "memory" => Page::Memory,
                 _ => Page::Dashboard,
             };
             if let Ok(open) = std::env::var("OO_OPEN") {
                 app.tw.open = Some(open);
+            }
+            // OO_TAB=4 opens a given tab of Configurações
+            if let Some(t) = std::env::var("OO_TAB").ok().and_then(|t| t.parse().ok()) {
+                app.set.tab = t;
             }
         }
         app
@@ -749,16 +786,28 @@ impl App {
             .inner_margin(Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Modo limitado").family(bold()).color(p.warning_ink));
-                    ui.label(RichText::new("Ajustes do sistema (HKLM, serviços, drivers) precisam de administrador.").size(13.0).color(p.text2));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::ghost_btn(ui, &p, "Abrir como administrador", true).clicked() {
-                            win::relaunch_as_admin();
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
+                let open_admin = |ui: &mut egui::Ui| {
+                    if ui::ghost_btn(ui, &p, "Abrir como administrador", true).clicked() {
+                        win::relaunch_as_admin();
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                };
+                let msg = "Ajustes do sistema (HKLM, serviços, drivers) precisam de administrador.";
+                if ui.available_width() > 900.0 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Modo limitado").family(bold()).color(p.warning_ink));
+                        ui.label(RichText::new(msg).size(13.0).color(p.text2));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), open_admin);
                     });
-                });
+                } else {
+                    // narrow window: the message wraps and the button goes below it
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Modo limitado").family(bold()).color(p.warning_ink));
+                        ui.label(RichText::new(msg).size(13.0).color(p.text2));
+                    });
+                    ui.add_space(4.0);
+                    open_admin(ui);
+                }
             });
         ui.add_space(10.0);
     }
@@ -912,6 +961,13 @@ impl App {
         ctx.request_repaint();
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         self.frames += 1;
+        // OO_WIDTH / OO_HEIGHT: check a given window size (eframe would restore the saved one)
+        if self.frames == 2
+            && let Some(w) = std::env::var("OO_WIDTH").ok().and_then(|w| w.parse::<f32>().ok())
+        {
+            let h = std::env::var("OO_HEIGHT").ok().and_then(|h| h.parse::<f32>().ok()).unwrap_or(860.0);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+        }
         if std::env::var_os("OO_DEBUG").is_some() && self.frames % 30 == 0 {
             eprintln!("frame {} at {:.1}s", self.frames, ctx.input(|i| i.time));
         }
@@ -1153,3 +1209,4 @@ pub fn risk_colors(p: &Pal, r: Risk) -> (Color32, Color32) {
         Risk::High => (p.danger_ink, p.danger_subtle),
     }
 }
+

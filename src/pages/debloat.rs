@@ -95,23 +95,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.debloat.tab == 0 {
         let cats: Vec<&str> = DEBLOAT_CATEGORIES.iter().map(|c| c.id).collect();
         let (a, n) = app.count_in(&cats);
+        let wide = ui.available_width() > 900.0;
+        let actions = |ui: &mut egui::Ui, app: &mut App| {
+            let pending = app.pending_in(&cats, true);
+            let all = app.pending_in(&cats, false).len();
+            if ui::primary_btn(ui, &p, "Aplicar os sem risco", !pending.is_empty() && !app.tweak_busy()).clicked() {
+                app.modal = Some(Modal::ConfirmApplyAll { skipped: all - pending.len(), ids: pending, title: "Aplicar o Debloat sem risco".into() });
+            }
+            if ui.small_button("Fechar tudo").clicked() {
+                app.debloat.open.clear();
+            }
+            if ui.small_button("Abrir tudo").clicked() {
+                app.debloat.open = cats.iter().map(|c| c.to_string()).collect();
+            }
+        };
         ui.horizontal(|ui| {
             ui::search_box(ui, &p, &mut app.debloat.search, "Buscar recurso…", 240.0);
             ui::pill(ui, &format!("{a} de {n} aplicados"), p.text2, p.bg2);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pending = app.pending_in(&cats, true);
-                let all = app.pending_in(&cats, false).len();
-                if ui::primary_btn(ui, &p, "Aplicar os sem risco", !pending.is_empty() && !app.tweak_busy()).clicked() {
-                    app.modal = Some(Modal::ConfirmApplyAll { skipped: all - pending.len(), ids: pending, title: "Aplicar o Debloat sem risco".into() });
-                }
-                if ui.small_button("Fechar tudo").clicked() {
-                    app.debloat.open.clear();
-                }
-                if ui.small_button("Abrir tudo").clicked() {
-                    app.debloat.open = cats.iter().map(|c| c.to_string()).collect();
-                }
-            });
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| actions(ui, app));
+            }
         });
+        if !wide {
+            // narrow window: the actions go to a row of their own, still on the right
+            ui.add_space(8.0);
+            let w = ui.available_width();
+            ui.allocate_ui_with_layout(egui::vec2(w, 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| actions(ui, app));
+        }
         ui.add_space(10.0);
         let q = app.debloat.search.to_lowercase();
         let mut any = false;
