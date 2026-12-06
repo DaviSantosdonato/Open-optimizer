@@ -107,6 +107,13 @@ pub struct Settings {
     /// Where the speed test runs (an id from netmon::SERVERS; empty = automatic).
     #[serde(default)]
     pub speed_server: String,
+    /// Download each new build by itself and install it when the app opens.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_lang() -> String {
@@ -129,6 +136,7 @@ impl Default for Settings {
             autostart: None,
             autostart_path: String::new(),
             speed_server: String::new(),
+            auto_update: true,
         }
     }
 }
@@ -395,6 +403,7 @@ pub struct App {
     pub procs: pages::processes::State,
     pub clean: pages::cleanup::State,
     pub net: pages::network::State,
+    pub updater: crate::update::Updater,
     pub apps: pages::apps::State,
     pub games: pages::games::State,
     pub drivers: pages::drivers::State,
@@ -437,6 +446,7 @@ impl App {
         }
         install_fonts(&cc.egui_ctx);
         let settings = Settings::load();
+        let updater = crate::update::Updater::start(&cc.egui_ctx, settings.auto_update && screenshot.is_none());
         let tweaks = catalog::all();
         let history = History::load();
         let statuses = engine::statuses(&tweaks, &history);
@@ -498,6 +508,7 @@ impl App {
             // no animation in the check mode, nor with OO_NO_INTRO set
             splash,
             shown_at: None,
+            updater,
             boot,
             boot_hide: false,
         };
@@ -779,6 +790,93 @@ impl App {
     }
 
     /// Slim banner above every page when we can't change system-wide settings.
+    /// A new build: downloading, ready to install, or (with "Instalar sozinho" off) available.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        use crate::update::State;
+        let st = self.updater.state();
+        let (build, ready, frac) = match &st {
+            State::Ready(b) => (b.clone(), true, 1.0),
+            State::Available(b) => (b.clone(), false, -1.0),
+            State::Downloading { build, frac } => (build.clone(), false, *frac),
+            _ => return,
+        };
+        if self.updater.dismissed.as_deref() == Some(build.commit.as_str()) {
+            return;
+        }
+        let p = self.pal;
+        let ctx = ui.ctx().clone();
+        let mut install = false;
+        let mut get = false;
+        let mut later = false;
+        egui::Frame::new()
+            .fill(p.primary_subtle)
+            .stroke(Stroke::new(1.0, p.primary.gamma_multiply(0.35)))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    // a round badge with an arrow, on the logo's gradient
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                    let (a, b) = ui::gauge_colors(&p, p.primary);
+                    let painter = ui.painter();
+                    painter.add(egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: b.gamma_multiply(0.45) }.as_shape(r.shrink(3.0), CornerRadius::same(255)));
+                    painter.circle_filled(r.center(), 17.0, ui::lerp_color(a, b, 0.5));
+                    painter.circle_filled(r.center() - Vec2::new(3.0, 3.0), 11.0, a.gamma_multiply(0.35));
+                    let c = r.center();
+                    let st = Stroke::new(2.2, Color32::WHITE);
+                    painter.line_segment([c + Vec2::new(0.0, 7.0), c + Vec2::new(0.0, -6.0)], st);
+                    painter.add(egui::Shape::line(vec![c + Vec2::new(-5.5, -0.5), c + Vec2::new(0.0, -6.5), c + Vec2::new(5.5, -0.5)], st));
+                    for q in [c + Vec2::new(0.0, 7.0), c + Vec2::new(-5.5, -0.5), c + Vec2::new(5.5, -0.5)] {
+                        painter.circle_filled(q, 1.1, Color32::WHITE);
+                    }
+                    ui.add_space(6.0);
+                    let head = if ready { "Atualização pronta" } else if frac >= 0.0 { "Baixando a atualização…" } else { "Versão nova disponível" };
+                    let room = (ui.available_width() - 330.0).max(160.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(room);
+                        ui.label(RichText::new(head).family(bold()).color(p.primary_ink));
+                        let what = if build.title.is_empty() { format!("Versão {}", build.short()) } else { build.title.clone() };
+                        ui.label(RichText::new(what).size(12.5).color(p.text2));
+                        if !ready && frac >= 0.0 {
+                            ui.add_space(4.0);
+                            ui::progress(ui, &p, frac, p.primary, 5.0);
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ready {
+                            install = ui::primary_btn(ui, &p, "Reiniciar e atualizar", true).clicked();
+                        } else if frac < 0.0 {
+                            get = ui::primary_btn(ui, &p, "Baixar e instalar", true).clicked();
+                        }
+                        later = ui::ghost_btn(ui, &p, "Depois", true).clicked();
+                    });
+                });
+            });
+        ui.add_space(10.0);
+        if later {
+            self.updater.dismissed = Some(build.commit.clone());
+        }
+        if get {
+            self.updater.check_now(true);
+        }
+        if install {
+            self.install_update(&ctx);
+        }
+    }
+
+    /// Swap in the downloaded build and restart into it.
+    pub fn install_update(&mut self, ctx: &egui::Context) {
+        match crate::update::install() {
+            Ok(()) => {
+                self.settings.save();
+                crate::tray::remove();
+                std::process::exit(0);
+            }
+            Err(e) => self.toast(ctx, format!("Não foi possível atualizar: {e}"), false),
+        }
+    }
+
     fn admin_banner(&mut self, ui: &mut egui::Ui) {
         if self.admin {
             return;
@@ -1133,6 +1231,7 @@ impl eframe::App for App {
                         ui.multiply_opacity(e.max(0.02));
                         ui.add_space(20.0 * (1.0 - e));
                         self.admin_banner(ui);
+                        self.update_banner(ui);
                         match self.page {
                             Page::Dashboard => pages::dashboard::show(self, ui),
                             Page::Tweaks => pages::tweaks::show(self, ui),

@@ -15,6 +15,29 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=build.rs");
+    // The commit being built, for the updates (src/update.rs): GitHub Actions says it, a local
+    // build asks git. OO_COMMIT_OVERRIDE pretends to be another one (testing the update flow).
+    println!("cargo:rerun-if-env-changed=OO_COMMIT_OVERRIDE");
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    if let Ok(head) = std::fs::read_to_string(".git/HEAD") {
+        if let Some(r) = head.trim().strip_prefix("ref: ") {
+            println!("cargo:rerun-if-changed=.git/{r}");
+        }
+    }
+    println!("cargo:rerun-if-changed=.git/packed-refs");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let commit = std::env::var("OO_COMMIT_OVERRIDE")
+        .ok()
+        .or_else(|| std::env::var("GITHUB_SHA").ok())
+        .or_else(|| git(&["rev-parse", "HEAD"]))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "dev".into());
+    let date = git(&["log", "-1", "--format=%cI"]).unwrap_or_default();
+    println!("cargo:rustc-env=OO_COMMIT={commit}");
+    println!("cargo:rustc-env=OO_COMMIT_DATE={date}");
     println!("cargo:rerun-if-changed=assets/icon.ico");
     // The .exe icon: what Explorer, desktop shortcuts and the pinned taskbar button show.
     #[cfg(windows)]

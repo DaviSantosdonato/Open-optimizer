@@ -1,0 +1,46 @@
+# Every push to main becomes the download: builds the app and replaces OpenOptimizer.exe in the
+# v1.0.0 release, then publishes build.json (which commit, its title, the .exe's SHA-256). The app
+# reads build.json to update itself (src/update.rs).
+name: Publicar a versão nova
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# a newer push replaces a build still running
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked
+      - name: Publicar no release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item target/release/open_optimizer.exe OpenOptimizer.exe
+          $exe = Get-Item OpenOptimizer.exe
+          $info = [ordered]@{
+            commit = "${{ github.sha }}"
+            date   = (git log -1 --format=%cI)
+            title  = (git log -1 --format=%s)
+            sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+            size   = $exe.Length
+          }
+          $info | ConvertTo-Json | Set-Content build.json -Encoding utf8NoBOM
+          # the .exe first, then the note that points to it: an app that reads the note always
+          # finds that .exe already there (and checks its SHA-256 before installing)
+          gh release upload v1.0.0 OpenOptimizer.exe --clobber
+          gh release upload v1.0.0 build.json --clobber

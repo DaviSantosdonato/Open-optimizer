@@ -9,6 +9,7 @@ mod splash;
 mod pages;
 mod tray;
 mod ui;
+mod update;
 mod win;
 
 use eframe::egui;
@@ -64,8 +65,16 @@ fn main() -> eframe::Result<()> {
     // Started with Windows (--autostart): minimized, no opening animation, and never a UAC prompt
     // at boot (the scheduled task already runs it as administrator).
     let boot = args.iter().any(|a| a == autostart::ARG);
+    // Started by an update: wait for the old copy to close, then clear it away.
+    update::after_start(&args);
     // Already running (in the tray, for one): bring that window up instead of opening another.
-    if screenshot.is_none() && tray::signal_running_instance() {
+    // (OO_SECOND_INSTANCE: developer aid, a test copy next to the one in use)
+    if screenshot.is_none() && std::env::var_os("OO_SECOND_INSTANCE").is_none() && tray::signal_running_instance() {
+        return Ok(());
+    }
+    // An update downloaded earlier, with "Instalar sozinho" on: install it before opening (the
+    // new copy starts in this one's place, with the same arguments).
+    if screenshot.is_none() && update::enabled() && app::Settings::load().auto_update && update::pending().is_some() && update::install().is_ok() {
         return Ok(());
     }
     // The copy started elevated never asks again, even if the check below were wrong: otherwise

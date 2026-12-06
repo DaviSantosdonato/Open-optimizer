@@ -287,6 +287,8 @@ fn body(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     win::open_path(&engine::data_dir().display().to_string());
                 }
             });
+            ui.add_space(10.0);
+            updates_card(app, ui, &ctx);
         }
     }
 }
@@ -534,6 +536,84 @@ fn safety(app: &mut App, ui: &mut egui::Ui) {
 }
 
 // ---------------------------------------------------------------- Geral: Inicialização
+
+/// Which build this is, whether a newer one exists, and the "Instalar sozinho" switch.
+fn updates_card(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    use crate::update::{self, State};
+    let p = app.pal;
+    let st = app.updater.state();
+    let on = app.settings.auto_update;
+    let can = update::enabled();
+    let (mut toggle, mut check, mut get, mut install) = (false, false, false, false);
+    ui::card(ui, &p, |ui| {
+        ui.horizontal(|ui| {
+            ui::title(ui, &p, "Atualizações");
+            match &st {
+                State::Current(_) => ui::pill(ui, "● Em dia", p.success_ink, p.success_subtle),
+                State::Ready(_) => ui::pill(ui, "Pronta para instalar", p.primary_ink, p.primary_subtle),
+                State::Available(_) => ui::pill(ui, "Versão nova", p.primary_ink, p.primary_subtle),
+                State::Downloading { frac, .. } => ui::pill(ui, &format!("Baixando {:.0}%", frac.max(0.0) * 100.0), p.primary_ink, p.primary_subtle),
+                State::Checking => ui::pill(ui, "Procurando…", p.text2, p.bg2),
+                State::Failed(_) => ui::pill(ui, "Sem resposta", p.warning_ink, p.warning_subtle),
+                State::Idle => ui::pill(ui, if can { "Aguardando" } else { "Desligadas nesta cópia" }, p.text2, p.bg2),
+            };
+        });
+        ui::faint(ui, &p, "Cada mudança publicada no GitHub vira uma versão nova do app. Ele procura quando abre e a cada 3 horas, e troca só o arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando.");
+        ui.add_space(4.0);
+        let short = &update::COMMIT[..update::COMMIT.len().min(7)];
+        let date = update::nice_date(update::COMMIT_DATE);
+        kv(ui, &p, "Esta versão", &if date.is_empty() { short.to_string() } else { format!("{short} · {date}") });
+        match &st {
+            State::Current(t) => kv(ui, &p, "Última procura", &format!("às {t}: esta é a mais nova")),
+            State::Ready(b) | State::Available(b) | State::Downloading { build: b, .. } => {
+                let what = if b.title.is_empty() { b.short().to_string() } else { format!("{} ({})", b.title, b.short()) };
+                kv(ui, &p, "Versão nova", &what);
+            }
+            State::Failed(e) => {
+                ui.label(RichText::new(format!("Não deu para procurar agora: {e}.")).size(12.5).color(p.warning_ink));
+            }
+            _ => {}
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Instalar sozinho").family(bold()));
+                ui::faint(ui, &p, "Baixa cada versão nova em segundo plano e instala quando o app abre. Desligado, ele só avisa.");
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                toggle = ui::switch(ui, &p, on, true).clicked();
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let busy = matches!(st, State::Checking | State::Downloading { .. });
+            match &st {
+                State::Ready(_) => install = ui::primary_btn(ui, &p, "Reiniciar e atualizar", true).clicked(),
+                State::Available(_) => get = ui::primary_btn(ui, &p, "Baixar e instalar", !busy).clicked(),
+                _ => {}
+            }
+            check = ui::ghost_btn(ui, &p, "Procurar agora", can && !busy).clicked();
+            if busy {
+                ui.spinner();
+            }
+        });
+        if !can {
+            ui.add_space(4.0);
+            ui::faint(ui, &p, "Esta cópia foi compilada aqui (pasta target) e não se atualiza sozinha. A versão baixada do GitHub se atualiza.");
+        }
+    });
+    if toggle {
+        app.settings.auto_update = !on;
+        app.updater.auto.store(!on, std::sync::atomic::Ordering::Relaxed);
+        app.settings.save();
+    }
+    if check || get {
+        app.updater.check_now(app.settings.auto_update || get);
+    }
+    if install {
+        app.install_update(ctx);
+    }
+}
 
 fn startup(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let p = app.pal;
