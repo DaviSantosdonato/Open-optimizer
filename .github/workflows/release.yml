@@ -38,8 +38,10 @@ jobs:
         run: |
           Copy-Item target/release/open_optimizer.exe OpenOptimizer.exe
           $exe = Get-Item OpenOptimizer.exe
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $info = [ordered]@{
             commit = "${{ github.sha }}"
+            version = $version
             date   = (git log -1 --format=%cI)
             title  = (git log -1 --format=%s)
             sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
@@ -50,3 +52,5 @@ jobs:
           # finds that .exe already there (and checks its SHA-256 before installing)
           gh release upload v1.0.0 OpenOptimizer.exe --clobber
           gh release upload v1.0.0 build.json --clobber
+          # the tag stays v1.0.0 (installed copies look for updates there); the title shows the version
+          gh release edit v1.0.0 --title "Open Optimizer $version"

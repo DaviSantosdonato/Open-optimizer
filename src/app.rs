@@ -831,12 +831,12 @@ impl App {
                         painter.circle_filled(q, 1.1, Color32::WHITE);
                     }
                     ui.add_space(6.0);
-                    let head = if ready { "Atualização pronta" } else if frac >= 0.0 { "Baixando a atualização…" } else { "Versão nova disponível" };
+                    let head = if ready { format!("{} pronta para instalar", build.label()) } else if frac >= 0.0 { format!("Baixando a {}…", build.label().to_lowercase()) } else { format!("{} disponível", build.label()) };
                     let room = (ui.available_width() - 330.0).max(160.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(room);
                         ui.label(RichText::new(head).family(bold()).color(p.primary_ink));
-                        let what = if build.title.is_empty() { format!("Versão {}", build.short()) } else { build.title.clone() };
+                        let what = if build.title.is_empty() { format!("Você está na {}.", crate::update::VERSION) } else { format!("Novidade: {}", build.title) };
                         ui.label(RichText::new(what).size(12.5).color(p.text2));
                         if !ready && frac >= 0.0 {
                             ui.add_space(4.0);

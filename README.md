@@ -4,7 +4,7 @@ Otimizador de Windows gratuito e de código aberto, **com todas as opções libe
 Feito em Rust com [egui](https://github.com/emilk/egui).
 
 [![Licença: MIT OR Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-MIT%20%2F%20Apache--2.0-blue)](#licença)
-[![Download](https://img.shields.io/github/v/release/DaviSantosdonato/Open-optimizer?label=download)](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)
+[![Download](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDaviSantosdonato%2FOpen-optimizer%2Fmain%2FCargo.toml&query=%24.package.version&label=download&prefix=v&color=1d4ed8)](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -92,7 +92,7 @@ Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais info
 
 **Inicia com o Windows:** na primeira vez que você abre, o Open Optimizer se registra para iniciar junto com o Windows, direto na bandeja do sistema (ícones perto do relógio) e sem a animação de abertura. Para desligar: **Configurações › Geral › Iniciar com o Windows**. Com o modo administrador ele usa uma tarefa agendada, então o Windows não pede permissão toda vez que o PC liga.
 
-**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
+**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. O número da versão (hoje **3.5.7**) fica no `Cargo.toml`: suba ele quando a mudança merecer um número novo, e o app mostra "Versão 3.5.8 disponível". Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
 
 **Bandeja do sistema:** enquanto está aberto, o Open Optimizer fica com um ícone na bandeja. Clique nele para abrir a janela; com o botão direito, **Sair** fecha de vez. O X da janela só esconde ela na bandeja. No Windows 11 o ícone novo aparece primeiro dentro da setinha **^**; arraste para a barra se quiser ele sempre visível.
 

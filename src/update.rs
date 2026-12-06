@@ -22,6 +22,11 @@ use serde::{Deserialize, Serialize};
 pub const COMMIT: &str = env!("OO_COMMIT");
 /// When that commit was made (ISO 8601), empty when unknown.
 pub const COMMIT_DATE: &str = env!("OO_COMMIT_DATE");
+/// This app's version number (Cargo.toml).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Where every build is published. The tag stays "v1.0.0" on purpose: the copies already
+/// installed look for updates at this address. The version number lives in build.json (and in
+/// the release's title).
 const BASE: &str = "https://github.com/DaviSantosdonato/Open-optimizer/releases/download/v1.0.0/";
 /// Passed to the new .exe with the old one's process id: it waits for that one to close first
 /// (otherwise it would find it still open and just bring its window up).
@@ -32,6 +37,9 @@ const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Build {
     pub commit: String,
+    /// "3.5.8" (Cargo.toml of that commit); empty in builds published before it was there
+    #[serde(default)]
+    pub version: String,
     #[serde(default)]
     pub date: String,
     #[serde(default)]
@@ -44,6 +52,14 @@ pub struct Build {
 impl Build {
     pub fn short(&self) -> &str {
         &self.commit[..self.commit.len().min(7)]
+    }
+    /// "Versão 3.5.8" (or, when the number didn't change, "3.5.7 · a1b2c3d").
+    pub fn label(&self) -> String {
+        match self.version.as_str() {
+            "" => format!("Versão {}", self.short()),
+            v if v == VERSION => format!("Versão {v} · {}", self.short()),
+            v => format!("Versão {v}"),
+        }
     }
 }
 

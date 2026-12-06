@@ -566,11 +566,11 @@ fn updates_card(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(4.0);
         let short = &update::COMMIT[..update::COMMIT.len().min(7)];
         let date = update::nice_date(update::COMMIT_DATE);
-        kv(ui, &p, "Esta versão", &if date.is_empty() { short.to_string() } else { format!("{short} · {date}") });
+        kv(ui, &p, "Esta versão", &if date.is_empty() { format!("{} · {short}", update::VERSION) } else { format!("{} · {short} · {date}", update::VERSION) });
         match &st {
             State::Current(t) => kv(ui, &p, "Última procura", &format!("às {t}: esta é a mais nova")),
             State::Ready(b) | State::Available(b) | State::Downloading { build: b, .. } => {
-                let what = if b.title.is_empty() { b.short().to_string() } else { format!("{} ({})", b.title, b.short()) };
+                let what = if b.title.is_empty() { b.label() } else { format!("{}: {}", b.label(), b.title) };
                 kv(ui, &p, "Versão nova", &what);
             }
             State::Failed(e) => {

@@ -1,6 +1,6 @@
 [package]
 name = "open_optimizer"
-version = "1.0.0"
+version = "3.5.7"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/DaviSantosdonato/Open-optimizer"
