@@ -388,8 +388,9 @@ fn dns_quality(p: &ui::Pal, ms: f32) -> (egui::Color32, &'static str) {
     }
 }
 
-/// One DNS server in use: who it is, how long it takes to answer now, and its last answers.
-/// Laid out in fixed slots (name | chart | time) so nothing ever sits on top of the text.
+/// One DNS server in use: who it is, its last answers as a small chart, and how long it takes
+/// to answer now. Laid out in fixed slots (name | chart | time) so nothing ever sits on top of
+/// the text; when the row is too narrow for the chart beside the text, the chart goes under it.
 fn dns_row(ui: &mut egui::Ui, p: &ui::Pal, d: &netmon::DnsProbe, info: &NetInfo, known: Option<&str>) {
     let color = match d.last {
         Some(ms) => dns_quality(p, ms).0,
@@ -397,16 +398,25 @@ fn dns_row(ui: &mut egui::Ui, p: &ui::Pal, d: &netmon::DnsProbe, info: &NetInfo,
         None => p.text3,
     };
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 46.0), egui::Sense::hover());
+    let time_w = 78.0;
+    let text_left = 24.0;
+    let role = dns_role(&d.server, info, known);
+    let role_galley = ui.painter().layout_no_wrap(role, egui::FontId::proportional(12.0), p.text3);
+    let ip_galley = ui.painter().layout_no_wrap(d.server.clone(), egui::FontId::new(14.0, bold()), p.text);
+    let text_w = role_galley.size().x.max(ip_galley.size().x);
+    // the chart: up to 160 px between the text and the time
+    let beside = (w - time_w - 16.0 - (text_left + text_w + 20.0)).min(160.0);
+    let under = beside < 70.0;
+    let h = if under { 46.0 + 30.0 } else { 46.0 };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    let cy = rect.center().y;
+    let cy = rect.top() + 23.0;
+    let right = rect.right();
     // status dot with a soft halo
     let dot = egui::pos2(rect.left() + 7.0, cy);
     painter.circle_filled(dot, 7.0, color.gamma_multiply(0.16));
     painter.circle_filled(dot, 3.5, color);
     // right slot: the time and its word
-    let time_w = 78.0;
-    let right = rect.right();
     match d.last {
         Some(ms) => {
             painter.text(egui::pos2(right, cy - 1.0), egui::Align2::RIGHT_BOTTOM, format!("{ms:.0} ms"), egui::FontId::new(17.0, bold()), p.text);
@@ -419,28 +429,28 @@ fn dns_row(ui: &mut egui::Ui, p: &ui::Pal, d: &netmon::DnsProbe, info: &NetInfo,
             painter.text(egui::pos2(right, cy), egui::Align2::RIGHT_CENTER, "medindo…", egui::FontId::proportional(12.5), p.text3);
         }
     }
-    // middle slot: the last answers, only where there is room for it beside the text
-    let text_left = rect.left() + 24.0;
-    let role = dns_role(&d.server, info, known);
-    let role_galley = painter.layout_no_wrap(role.clone(), egui::FontId::proportional(12.0), p.text3);
-    let ip_galley = painter.layout_no_wrap(d.server.clone(), egui::FontId::new(14.0, bold()), p.text);
-    let text_w = role_galley.size().x.max(ip_galley.size().x);
-    let spark_w = 120.0f32.min(w * 0.28);
-    let spark_right = right - time_w - 12.0;
-    let spark_left = spark_right - spark_w;
-    let room = spark_left - (text_left + text_w + 16.0);
-    if d.history.len() > 1 && room >= 0.0 {
+    // left slot: address and role (cut short only if the row is really narrow)
+    let tl = rect.left() + text_left;
+    let clip = egui::Rect::from_min_max(egui::pos2(tl, rect.top()), egui::pos2((right - time_w - 12.0).max(tl + 40.0), rect.top() + 46.0));
+    let tp = ui.painter_at(clip);
+    tp.galley(egui::pos2(tl, cy - 1.0 - ip_galley.size().y), ip_galley, p.text);
+    tp.galley(egui::pos2(tl, cy + 2.0), role_galley, p.text3);
+    // the chart
+    let chart = if under {
+        egui::Rect::from_min_max(egui::pos2(tl, rect.top() + 48.0), egui::pos2(right - time_w - 12.0, rect.bottom() - 2.0))
+    } else {
+        let r = right - time_w - 16.0;
+        egui::Rect::from_min_max(egui::pos2(r - beside, cy - 14.0), egui::pos2(r, cy + 14.0))
+    };
+    if d.history.len() > 1 {
         let hist: Vec<f32> = d.history.iter().copied().collect();
         let top = hist.iter().copied().fold(20.0f32, f32::max) * 1.15;
-        let r = egui::Rect::from_min_max(egui::pos2(spark_left, cy - 14.0), egui::pos2(spark_right, cy + 14.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| ui::sparkline(ui, p, &hist, top, color, 28.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(chart), |ui| ui::sparkline(ui, p, &hist, top, color, chart.height()));
+    } else {
+        // first seconds: a faint line where the chart will grow
+        let y = chart.bottom() - 3.0;
+        painter.line_segment([egui::pos2(chart.left(), y), egui::pos2(chart.right(), y)], egui::Stroke::new(2.0, p.border));
     }
-    // left slot: address and role, cut short only if the row is really narrow
-    let max_text = (right - time_w - 12.0 - text_left).max(40.0);
-    let clip = egui::Rect::from_min_max(egui::pos2(text_left, rect.top()), egui::pos2(text_left + max_text, rect.bottom()));
-    let tp = ui.painter_at(clip);
-    tp.galley(egui::pos2(text_left, cy - 1.0 - ip_galley.size().y), ip_galley, p.text);
-    tp.galley(egui::pos2(text_left, cy + 2.0), role_galley, p.text3);
 }
 
 /// The live download / upload gauges and the speed test.
@@ -569,11 +579,16 @@ fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
                     }
                     ui.add_space(4.0);
                     if let Some(w) = &t.when {
-                        ui::faint(ui, p, &format!("Medido às {w}, com os servidores da Cloudflare."));
+                        let who = t.server.as_deref().unwrap_or("Cloudflare");
+                        ui::faint(ui, p, &format!("Medido às {w}, com os servidores da {who}."));
                     }
                 } else {
                     ui.label(RichText::new("Quanto a sua internet aguenta?").size(16.0).family(bold()));
-                    ui::faint(ui, p, "Mede o ping, o download e o upload máximos da conexão, em uns 20 segundos, com os servidores da Cloudflare.");
+                    ui::faint(ui, p, "Mede o ping, o download e o upload máximos da conexão, em uns 20 segundos, com os servidores da Cloudflare (e um reserva em São Paulo, se ela estiver ocupada).");
+                }
+                if let Some(n) = &t.note {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(n).size(12.5).color(p.warning_ink));
                 }
                 if let Some(e) = &t.error {
                     ui.add_space(4.0);

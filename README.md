@@ -57,7 +57,7 @@ Ao abrir, a logo aparece solta no meio da tela: um ponto azul surge, desenha o a
 |---|---|
 | ![Licenças](docs/screenshots/licencas.png) | ![Janela pequena](docs/screenshots/janela-pequena.png) |
 
-O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele. Os anéis e barras de medição seguem o desenho da logo: pontas arredondadas, o degradê azul e uma sombra suave no lugar do fundo preto. Na aba Rede, os medidores só trabalham enquanto a aba está aberta, e o teste de velocidade (servidores da Cloudflare) roda apenas quando você clica em **Testar velocidade**. Em janelas estreitas, os cartões se reorganizam (4 lado a lado viram 2 × 2, e colunas viram uma só) para nada ficar espremido.
+O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele. Os anéis e barras de medição seguem o desenho da logo: pontas arredondadas, o degradê azul e uma sombra suave no lugar do fundo preto. Na aba Rede, os medidores só trabalham enquanto a aba está aberta, e o teste de velocidade (servidores da Cloudflare, com um reserva da Vultr em São Paulo quando a Cloudflare pede uma pausa) roda apenas quando você clica em **Testar velocidade**. Os gráficos do DNS em uso ficam ao lado de cada servidor, ou embaixo dele em janelas estreitas. Em janelas estreitas, os cartões se reorganizam (4 lado a lado viram 2 × 2, e colunas viram uma só) para nada ficar espremido.
 
 ## Como usar
 

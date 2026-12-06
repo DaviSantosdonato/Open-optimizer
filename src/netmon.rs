@@ -18,6 +18,9 @@ const HISTORY: usize = 60;
 const SAMPLE: Duration = Duration::from_millis(500);
 /// 25 MB per request (the server refuses much larger ones); each connection asks again until the phase ends.
 const DOWN_URL: &str = "https://speed.cloudflare.com/__down?bytes=25000000";
+/// Backup for the download when Cloudflare says "too many tests" (HTTP 429): Vultr's São Paulo
+/// test file (1 GB, so each connection keeps a single request for the whole phase).
+const DOWN_BACKUP_URL: &str = "https://sao-br-ping.vultr.com/vultr.com.1000MB.bin";
 const UP_URL: &str = "https://speed.cloudflare.com/__up";
 /// Parallel connections per phase (one connection rarely fills a fast line).
 const STREAMS: usize = 4;
@@ -40,6 +43,10 @@ pub struct SpeedTest {
     pub down_mbps: Option<f32>,
     pub up_mbps: Option<f32>,
     pub error: Option<String>,
+    /// a part that could not be measured this time (shown softly, the rest of the result stands)
+    pub note: Option<String>,
+    /// who served the test, for the result line
+    pub server: Option<String>,
     /// "14:32", when the last test finished
     pub when: Option<String>,
     samples: Vec<f32>,
@@ -384,7 +391,15 @@ fn run_test(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context) -> Result<(), Stri
     set_phase(shared, ctx, Phase::Download);
     // -f: an HTTP error (the server refusing, e.g. too many tests in a row) is a failure, not a
     // "download" of a few bytes that would show up as a very slow line
-    let ok = run_streams(&["-s", "-f", "-o", "NUL", DOWN_URL])?;
+    let mut ok = run_streams(&["-s", "-f", "-o", "NUL", DOWN_URL])?;
+    let mut down_server = "Cloudflare";
+    if !ok {
+        // Cloudflare refused (it limits how much one connection downloads in a short time):
+        // measure again on the backup server, from the start of the phase
+        set_phase(shared, ctx, Phase::Download);
+        ok = run_streams(&["-s", "-f", "-o", "NUL", DOWN_BACKUP_URL])?;
+        down_server = "Vultr (São Paulo)";
+    }
     let down_ok = {
         let mut s = shared.lock().unwrap();
         s.test.down_mbps = if ok { sustained(&s.test.samples) } else { None };
@@ -410,10 +425,18 @@ fn run_test(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context) -> Result<(), Stri
     let up_ok = sent?;
     let mut s = shared.lock().unwrap();
     s.test.up_mbps = if up_ok { sustained(&s.test.samples) } else { None };
+    s.test.server = Some(if down_server == "Cloudflare" { "Cloudflare".into() } else { format!("{down_server} e Cloudflare") });
     match (down_ok, up_ok) {
         (true, true) => Ok(()),
-        (false, false) => Err("o servidor de teste não respondeu. Confira a conexão ou tente de novo em alguns minutos.".into()),
-        _ => Err("o servidor de teste recusou parte da medição (acontece depois de vários testes seguidos). Tente de novo em alguns minutos.".into()),
+        (false, false) => Err("os servidores de teste não responderam. Confira a conexão.".into()),
+        (true, false) => {
+            s.test.note = Some("O upload ficou de fora desta vez: o servidor pediu uma pausa depois de vários testes seguidos. Daqui a alguns minutos ele volta.".into());
+            Ok(())
+        }
+        (false, true) => {
+            s.test.note = Some("O download ficou de fora desta vez: os servidores de teste não responderam a tempo.".into());
+            Ok(())
+        }
     }
 }
 
