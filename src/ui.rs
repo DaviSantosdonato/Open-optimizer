@@ -819,3 +819,33 @@ pub fn chips(ui: &mut Ui, p: &Pal, current: &mut usize, labels: &[&str]) -> bool
 pub fn draw_rect_outline(ui: &Ui, rect: Rect, color: Color32) {
     ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, color), StrokeKind::Inside);
 }
+
+#[cfg(test)]
+mod brand {
+    //! The Open World identity (brand/tokens.json) must be exactly the app's palette: one source,
+    //! the same look in the app, the site and every future project.
+    use super::*;
+
+    fn hex(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    #[test]
+    fn brand_tokens_match_app() {
+        let t: serde_json::Value = serde_json::from_str(include_str!("../brand/tokens.json")).expect("brand/tokens.json");
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let p = Pal::new(dark);
+            let fields = [("bg", p.bg), ("bg2", p.bg2), ("sidebar", p.sidebar), ("surface", p.surface), ("surface_hover", p.surface_hover), ("surface_active", p.surface_active), ("hero", p.hero), ("input", p.input), ("border", p.border), ("border_strong", p.border_strong), ("text", p.text), ("text2", p.text2), ("text3", p.text3), ("disabled", p.disabled), ("primary", p.primary), ("primary_hover", p.primary_hover), ("primary_subtle", p.primary_subtle), ("primary_ink", p.primary_ink), ("success", p.success), ("success_subtle", p.success_subtle), ("success_ink", p.success_ink), ("warning", p.warning), ("warning_subtle", p.warning_subtle), ("warning_ink", p.warning_ink), ("danger", p.danger), ("danger_subtle", p.danger_subtle), ("danger_ink", p.danger_ink), ("high", p.high), ("booster", p.booster), ("chart3", p.chart3), ("chart5", p.chart5)];
+            let json = t["color"][mode].as_object().expect("color.dark / color.light");
+            assert_eq!(json.len(), fields.len(), "brand/tokens.json ({mode}) tem outras cores que o app: rode python tools/brand_tokens.py");
+            for (k, c) in fields {
+                assert_eq!(json.get(k).and_then(|v| v.as_str()), Some(hex(c).as_str()), "{mode}.{k} diferente do app: rode python tools/brand_tokens.py");
+            }
+        }
+        // the logo's gradient, as the rings and bars draw it
+        let (a, b) = gauge_colors(&Pal::new(true), Pal::new(true).primary);
+        assert_eq!(t["gradient"]["logo"]["from"].as_str(), Some(hex(a).as_str()));
+        assert_eq!(t["gradient"]["logo"]["to"].as_str(), Some(hex(b).as_str()));
+        assert_eq!(t["gradient"]["action"].as_str(), Some(hex(action_primary()).as_str()));
+    }
+}

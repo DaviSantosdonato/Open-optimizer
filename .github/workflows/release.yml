@@ -31,6 +31,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Compilar
         run: cargo build --release --locked
+      # QUALITY.md: if anything here fails, nothing below runs and nobody gets this version
+      - name: Portão de qualidade
+        shell: pwsh
+        run: ./tools/quality_gate.ps1
       - name: Publicar no release
         shell: pwsh
         env:

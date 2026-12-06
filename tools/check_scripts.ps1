@@ -1,4 +1,4 @@
-# Checks every PowerShell script Open Optimizer can run, without running any of them:
+﻿# Checks every PowerShell script Open Optimizer can run, without running any of them:
 #  - the script parses (no syntax errors)
 #  - every command it calls exists on this PC
 #  - every named parameter exists on that command (or is an unambiguous prefix / alias)
@@ -19,10 +19,12 @@ foreach ($b in $blocks) {
     $tokens = $null; $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$tokens, [ref]$errors)
     foreach ($e in $errors) { "[$name] SINTAXE: $($e.Message)"; $problems++ }
+    # functions the script defines itself (OOPwr and the like) are not commands to look up
+    $own = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
     $cmds = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)
     foreach ($c in $cmds) {
         $cn = $c.GetCommandName()
-        if (-not $cn) { continue }
+        if (-not $cn -or $own -contains $cn) { continue }
         if (-not $cmdCache.ContainsKey($cn)) { $cmdCache[$cn] = Get-Command $cn -ErrorAction SilentlyContinue }
         $cmd = $cmdCache[$cn]
         if (-not $cmd) { "[$name] COMANDO NÃO EXISTE: $cn"; $problems++; continue }
@@ -55,4 +57,6 @@ foreach ($b in $blocks) {
 }
 ""
 "$checked scripts verificados, $problems problema(s)."
+# an empty list means the dump failed, not that everything is fine
+if ($checked -eq 0) { "Nenhum script para verificar: o --dump-scripts falhou?"; exit 1 }
 if ($problems) { exit 1 }

@@ -1,0 +1,37 @@
+# The quality gate (QUALITY.md) on pull requests and on branches other than main, so nothing broken
+# gets near main. main itself runs the same gate in release.yml before publishing.
+name: Portão de qualidade
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # a plain clone: this repository uses SHA-256 commit ids, which actions/checkout can't fetch
+      - name: Baixar o código
+        shell: pwsh
+        run: |
+          git clone "https://github.com/${{ github.repository }}.git" .
+          # by name (branch or pull request), since fetching a SHA-256 id directly fails
+          git fetch origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release --locked
+      # QUALITY.md: if anything here fails, nothing below runs and nobody gets this version
+      - name: Portão de qualidade
+        shell: pwsh
+        run: ./tools/quality_gate.ps1

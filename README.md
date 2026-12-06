@@ -92,9 +92,11 @@ Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais info
 
 **Inicia com o Windows:** na primeira vez que você abre, o Open Optimizer se registra para iniciar junto com o Windows, direto na bandeja do sistema (ícones perto do relógio) e sem a animação de abertura. Para desligar: **Configurações › Geral › Iniciar com o Windows**. Com o modo administrador ele usa uma tarefa agendada, então o Windows não pede permissão toda vez que o PC liga.
 
-**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. O número da versão (hoje **3.5.7**) fica no `Cargo.toml`: suba ele quando a mudança merecer um número novo, e o app mostra "Versão 3.5.8 disponível". Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
+**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. O número da versão (hoje **3.5.8**) fica no `Cargo.toml`: suba ele quando a mudança merecer um número novo, e o app mostra "Versão 3.5.9 disponível". Nada é publicado sem passar pelo portão de qualidade (veja abaixo). Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
 
 **Bandeja do sistema:** enquanto está aberto, o Open Optimizer fica com um ícone na bandeja. Clique nele para abrir a janela; com o botão direito, **Sair** fecha de vez. O X da janela só esconde ela na bandeja. No Windows 11 o ícone novo aparece primeiro dentro da setinha **^**; arraste para a barra se quiser ele sempre visível.
+
+**Já estava assim:** se você aplica uma opção que o Windows já usava, o app avisa "já estava assim neste PC" em vez de ficar quieto, e a opção aparece no histórico como **Já estava assim** (sem nada para desfazer).
 
 O app abre sempre como administrador, e o Windows pede permissão (UAC). Se você recusar, ele abre em **modo limitado**: os ajustes do usuário funcionam, mas os do sistema (HKLM, serviços, drivers) não.
 
@@ -110,6 +112,14 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
   .\tools\check_scripts.ps1 scripts.txt
   ```
 - `--test-roundtrip <ids…>`: aplica e desfaz os ajustes dados e confere se o registro voltou exatamente ao que era.
+
+## Padrão de qualidade
+
+Todo commit passa por um portão automático antes de virar download: compila com as dependências travadas, roda os testes (inclusive um que confere se as cores do app batem com a identidade visual), abre o app em `--self-test` e confere a sintaxe, os comandos e os parâmetros de todos os 42 scripts de PowerShell. Se qualquer etapa falhar, nada é publicado e o app de ninguém atualiza. Para rodar no seu PC: `.\tools\quality_gate.ps1`. As regras completas (o que é automático e o que conferir na mão antes de enviar) estão em [QUALITY.md](QUALITY.md).
+
+## Identidade visual
+
+As cores, cantos, sombras, letras e animações do app estão em [brand/](brand/): [BRAND.md](brand/BRAND.md) explica o estilo, e `tokens.json` / `tokens.css` trazem os valores prontos para usar em outros projetos (sites, outros apps). Os arquivos são gerados a partir do próprio código do app por `python tools/brand_tokens.py`, e um teste falha se os dois se separarem.
 
 ## Licença
 

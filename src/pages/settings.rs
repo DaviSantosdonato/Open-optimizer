@@ -511,14 +511,28 @@ fn safety(app: &mut App, ui: &mut egui::Ui) {
         }
         let mut undo = None;
         for (i, e) in app.history.entries.iter().enumerate().rev().take(200) {
+            // a "was already this way" that was taken off the list: nothing to show
+            if e.kind == "already" && !e.active {
+                continue;
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&e.title).family(bold()).color(if e.active { p.text } else { p.text3 }));
-                    ui::faint(ui, &p, &format!("{} · {} alteração(ões)", engine::fmt_time(e.at), e.backups.len()));
+                    if e.kind == "already" {
+                        ui::faint(ui, &p, &format!("{} · já estava assim neste PC, nada foi mudado", engine::fmt_time(e.at)));
+                    } else {
+                        ui::faint(ui, &p, &format!("{} · {} alteração(ões)", engine::fmt_time(e.at), e.backups.len()));
+                    }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if e.active {
+                    if e.active && e.kind == "already" {
+                        // nothing of ours to undo: only take it off the list
+                        if ui.small_button("Esquecer").on_hover_text("Tira da lista. O Windows continua como estava.").clicked() {
+                            undo = Some(i);
+                        }
+                        ui::pill(ui, "Já estava assim", p.success_ink, p.success_subtle);
+                    } else if e.active {
                         if ui.small_button("Desfazer").clicked() {
                             undo = Some(i);
                         }
@@ -530,8 +544,9 @@ fn safety(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(i) = undo {
             let mut hist = History::load();
+            let forget = hist.entries.get(i).is_some_and(|e| e.kind == "already");
             match engine::revert_entry(i, &mut hist) {
-                Ok(()) => app.toast(&ctx, "Alteração desfeita.", true),
+                Ok(()) => app.toast(&ctx, if forget { "Tirado da lista. O Windows continua como estava." } else { "Alteração desfeita." }, true),
                 Err(e) => app.toast(&ctx, e, false),
             }
             app.refresh_statuses();

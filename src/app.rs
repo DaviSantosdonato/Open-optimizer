@@ -661,6 +661,10 @@ impl App {
         } else if let Some((id, e)) = r.failed.first() {
             let name = self.tweak(id).map(|t| t.title).unwrap_or(id).to_string();
             self.toast(ctx, format!("{name}: {e}"), false);
+        } else if r.applied.is_empty() && d.action == TweakAction::Apply && !r.already.is_empty() {
+            // never a silent click: the PC was already this way
+            let name = r.already.first().and_then(|id| self.tweak(id)).map(|t| t.title).unwrap_or("Este ajuste");
+            self.toast(ctx, format!("{name}: já estava assim neste PC. Nada precisou mudar."), true);
         } else if !r.applied.is_empty() {
             let mut msg = if d.action == TweakAction::Apply { "Ajuste aplicado.".to_string() } else { "Ajuste revertido.".to_string() };
             if r.reboot > 0 {

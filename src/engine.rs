@@ -380,7 +380,13 @@ pub fn apply(tweaks: &[Tweak], ids: &[String], hist: &mut History, make_restore_
             TState::NotApplied => {}
         }
         match apply_one(t) {
-            Ok(Outcome::Already) => rep.already.push(id.clone()),
+            Ok(Outcome::Already) => {
+                // nothing changed, but remember it: options known only from the history (PowerShell,
+                // scheduled tasks) would otherwise keep showing as pending, and every click would
+                // seem to do nothing. No backups: there is nothing of ours to undo.
+                hist.entries.push(Entry { id: t.id.into(), title: t.title.into(), kind: "already".into(), at: now(), active: true, backups: vec![] });
+                rep.already.push(id.clone());
+            }
             Ok(Outcome::Applied(backups)) => {
                 hist.entries.push(Entry {
                     id: t.id.into(),
@@ -523,5 +529,50 @@ mod checks {
         ] {
             println!("{p} => {:?}", super::task_enabled(p));
         }
+    }
+}
+
+#[cfg(test)]
+mod already_set {
+    //! The bug where clicking an option did nothing: the PC was already set that way, the app
+    //! said nothing and kept showing it as pending.
+    use super::*;
+    use crate::catalog::{Op, Restart, Risk, Tweak};
+
+    #[test]
+    fn already_set_option_is_remembered_and_reported() {
+        // PowerShell options need administrator (the GitHub test machine is one)
+        if !win::is_admin() {
+            eprintln!("already_set: pulado, precisa de administrador (roda completo no GitHub)");
+            return;
+        }
+        // a history of its own, never the real one
+        let dir = std::env::temp_dir().join(format!("oo-test-already-{}", std::process::id()));
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        let tweaks = vec![Tweak {
+            id: "test-already",
+            cat: "test",
+            title: "Teste",
+            desc: "",
+            warn: None,
+            risk: Risk::Low,
+            restart: Restart::None,
+            ops: vec![Op::Ps("Write-Output 'OO-ALREADY'", "")],
+        }];
+        let mut hist = History::default();
+        assert_eq!(status(&tweaks[0], &hist), TState::NotApplied);
+        let rep = apply(&tweaks, &["test-already".to_string()], &mut hist, false);
+        assert!(rep.failed.is_empty(), "falhou: {:?}", rep.failed);
+        assert!(rep.applied.is_empty());
+        assert_eq!(rep.already, vec!["test-already".to_string()], "tem que avisar que já estava assim");
+        assert_eq!(status(&tweaks[0], &hist), TState::Applied, "depois do clique a opção tem que aparecer como ativa");
+        let e = &hist.entries[hist.active_for("test-already").expect("lembrada no histórico")];
+        assert_eq!(e.kind, "already");
+        assert!(e.backups.is_empty(), "nada nosso para desfazer");
+        // "Esquecer" takes it off without touching anything
+        let i = hist.active_for("test-already").unwrap();
+        revert_entry(i, &mut hist).expect("esquecer");
+        assert_eq!(status(&tweaks[0], &hist), TState::NotApplied);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
