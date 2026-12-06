@@ -92,7 +92,7 @@ Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais info
 
 **Inicia com o Windows:** na primeira vez que você abre, o Open Optimizer se registra para iniciar junto com o Windows, direto na bandeja do sistema (ícones perto do relógio) e sem a animação de abertura. Para desligar: **Configurações › Geral › Iniciar com o Windows**. Com o modo administrador ele usa uma tarefa agendada, então o Windows não pede permissão toda vez que o PC liga.
 
-**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. O número da versão (hoje **3.5.8**) fica no `Cargo.toml`: suba ele quando a mudança merecer um número novo, e o app mostra "Versão 3.5.9 disponível". Nada é publicado sem passar pelo portão de qualidade (veja abaixo). Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
+**Atualiza sozinho:** cada mudança enviada para este repositório é compilada automaticamente pelo GitHub Actions e vira o novo `OpenOptimizer.exe` da página de download. O app procura a versão nova quando abre e a cada 3 horas. Quando acha, baixa em segundo plano, confere o arquivo (SHA-256) e mostra **Reiniciar e atualizar**, com o nome da mudança. Se você não clicar, ele instala sozinho na próxima vez que abrir. A troca é só do arquivo do programa, no mesmo lugar: nada de desinstalar, e o início com o Windows continua funcionando. O número da versão (hoje **3.5.8**) fica no `Cargo.toml`: suba ele quando a mudança merecer um número novo, e o app mostra "Versão 3.5.9 disponível". Nada é publicado sem passar pelos testes (veja abaixo). Em **Configurações › Sobre › Atualizações** você vê a versão em uso, procura na hora e liga ou desliga **Instalar sozinho** (desligado, o app só avisa).
 
 **Bandeja do sistema:** enquanto está aberto, o Open Optimizer fica com um ícone na bandeja. Clique nele para abrir a janela; com o botão direito, **Sair** fecha de vez. O X da janela só esconde ela na bandeja. No Windows 11 o ícone novo aparece primeiro dentro da setinha **^**; arraste para a barra se quiser ele sempre visível.
 
@@ -113,13 +113,9 @@ O app abre sempre como administrador, e o Windows pede permissão (UAC). Se voc�
   ```
 - `--test-roundtrip <ids…>`: aplica e desfaz os ajustes dados e confere se o registro voltou exatamente ao que era.
 
-## Padrão de qualidade
+## Testes antes de publicar
 
-Todo commit passa por um portão automático antes de virar download: compila com as dependências travadas, roda os testes (inclusive um que confere se as cores do app batem com a identidade visual), abre o app em `--self-test` e confere a sintaxe, os comandos e os parâmetros de todos os 42 scripts de PowerShell. Se qualquer etapa falhar, nada é publicado e o app de ninguém atualiza. Para rodar no seu PC: `.\tools\quality_gate.ps1`. As regras completas (o que é automático e o que conferir na mão antes de enviar) estão no [QUALITY.md do Open Build](https://github.com/DaviSantosdonato/Open-Build/blob/main/QUALITY.md).
-
-## Identidade visual
-
-A identidade visual e o padrão de qualidade de todos os projetos do Open World moram no **[Open Build](https://github.com/DaviSantosdonato/Open-Build)**: [BRAND.md](https://github.com/DaviSantosdonato/Open-Build/blob/main/brand/BRAND.md) explica o estilo, e `tokens.json` / `tokens.css` trazem as cores, cantos, sombras, letras e animações prontos para usar em sites e outros apps. As cores saem do próprio código deste app: depois de mudar uma, rode `python tools/brand_tokens.py` com o Open-Build clonado ao lado deste repositório. O teste `brand_tokens_match_app` trava a publicação se o app e o Open Build ficarem diferentes.
+Todo commit passa por uma checagem automática antes de virar download: compila com as dependências travadas, roda os testes, abre o app em `--self-test` e confere a sintaxe, os comandos e os parâmetros de todos os scripts de PowerShell que ele pode rodar. Se qualquer etapa falhar, nada é publicado e quem já tem o app continua na versão anterior. Para rodar no seu PC (depois de `cargo build --release`): `.\tools\quality_gate.ps1`.
 
 ## Licença
 
