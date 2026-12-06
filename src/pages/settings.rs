@@ -37,6 +37,10 @@ pub struct State {
 /// pointing to this .exe if it was moved, and swap the Run key for the scheduled task once the
 /// app has administrator rights (no UAC prompt at boot). Runs in the background.
 pub fn check_autostart(app: &mut App, ctx: &egui::Context) {
+    // a test copy beside the one in use (OO_SECOND_INSTANCE) leaves the boot entry alone
+    if std::env::var_os("OO_SECOND_INSTANCE").is_some() {
+        return;
+    }
     let here = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     match app.settings.autostart {
         None => set_autostart(app, ctx, true, true),
