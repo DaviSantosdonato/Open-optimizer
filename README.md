@@ -17,7 +17,7 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 - **Game Boost:** encontra jogos da Steam e da Epic e aplica GPU dedicada, prioridade alta e sem otimizações de tela cheia por jogo.
 - **Apps:** programas instalados, cache de cada app e o que inicia com o Windows.
 - **Memória e Processos:** liberar memória sem fechar nada, maiores consumidores e encerrar processos.
-- **Rede:** a velocidade da internet ao vivo (download e upload a cada meio segundo), teste de velocidade com ping, download e upload máximos, o tempo de resposta ao vivo do DNS em uso (do provedor, do roteador ou público), benchmark de 21 servidores DNS, troca reversível para o mais rápido e limpeza do cache de rede.
+- **Rede:** a velocidade da internet ao vivo (download e upload a cada meio segundo), teste de velocidade com ping, download e upload máximos no servidor que você escolher (Ookla, Cloudflare, Vultr, LibreSpeed, Hetzner ou OVH), o tempo de resposta ao vivo do DNS em uso (do provedor, do roteador ou público), benchmark de 21 servidores DNS, troca reversível para o mais rápido e limpeza do cache de rede.
 - **BIOS / Hardware:** XMP/EXPO, dual channel, link PCIe, ReBAR, HPET, Secure Boot, TPM e BIOS, com onde ajustar cada um.
 - **Limpeza:** 24 categorias medidas antes de apagar, componentes do Windows, pastas vazias, espaço em disco e dispositivos fantasma.
 - **Debloat:** anúncios, telemetria e serviços parados, e remoção de apps que vêm de fábrica.
@@ -65,7 +65,21 @@ Ao abrir, a logo aparece solta no meio da tela: um ponto azul surge, desenha o a
 |---|---|
 | ![Licenças](docs/screenshots/licencas.png) | ![Janela pequena](docs/screenshots/janela-pequena.png) |
 
-O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele. Os anéis e barras de medição seguem o desenho da logo: pontas arredondadas, o degradê azul e uma sombra suave no lugar do fundo preto. Na aba Rede, os medidores só trabalham enquanto a aba está aberta, e o teste de velocidade (servidores da Cloudflare, com um reserva da Vultr em São Paulo quando a Cloudflare pede uma pausa) roda apenas quando você clica em **Testar velocidade**. Os gráficos do DNS em uso ficam ao lado de cada servidor, ou embaixo dele em janelas estreitas. Em janelas estreitas, os cartões se reorganizam (4 lado a lado viram 2 × 2, e colunas viram uma só) para nada ficar espremido.
+O menu lateral fica recolhido só com os ícones e se abre por cima da página quando o mouse passa por ele. Os anéis e barras de medição seguem o desenho da logo: pontas arredondadas, o degradê azul e uma sombra suave no lugar do fundo preto. Na aba Rede, os medidores só trabalham enquanto a aba está aberta, e o teste de velocidade roda apenas quando você clica em **Testar velocidade**.
+
+O teste de velocidade mede onde você escolher em **Onde medir**:
+
+| Servidor | Onde fica | O que mede |
+| --- | --- | --- |
+| Automático (padrão) | Cloudflare, com um reserva da Vultr em São Paulo quando a Cloudflare pede uma pausa | download e upload |
+| Ookla (Speedtest) | o servidor da rede Speedtest que responde mais rápido entre os 5 mais perto de você | download e upload |
+| Cloudflare | a central mais perto de você | download e upload |
+| Vultr | São Paulo, Santiago (Chile) ou Miami (EUA) | download (o upload vai para a Cloudflare) |
+| LibreSpeed | Nova York (EUA) ou Frankfurt (Alemanha) | download e upload |
+| Hetzner | Ashburn (EUA) | download (o upload vai para a Cloudflare) |
+| OVH | Roubaix (França) | download (o upload vai para a Cloudflare) |
+
+A escolha fica salva. Servidores longe dão números menores, porque a distância pesa na conexão: é útil para ver como a sua internet chega em outros países. Os gráficos do DNS em uso ficam ao lado de cada servidor, ou embaixo dele em janelas estreitas. Em janelas estreitas, os cartões se reorganizam (4 lado a lado viram 2 × 2, e colunas viram uma só) para nada ficar espremido.
 
 ## Como usar
 

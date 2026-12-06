@@ -171,7 +171,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // developer aid: OO_NETTEST=1 starts a speed test as soon as the page opens (screenshots)
     static AUTO_TEST: std::sync::Once = std::sync::Once::new();
     if std::env::var_os("OO_NETTEST").is_some() {
-        AUTO_TEST.call_once(|| mon.start_test());
+        // OO_SPEED_SERVER=<id> picks the server for that test (checking each one)
+        let id = std::env::var("OO_SPEED_SERVER").unwrap_or_else(|_| app.settings.speed_server.clone());
+        AUTO_TEST.call_once(|| mon.start_test(netmon::server(&id)));
     }
     speed_card(app, ui);
     ui.add_space(12.0);
@@ -472,6 +474,8 @@ fn speed_card(app: &mut App, ui: &mut egui::Ui) {
     let scale_d = ctx.animate_value_with_time(egui::Id::new("net-down-scale"), netmon::nice_scale(peak(&down).max(test.down_mbps.unwrap_or(0.0)).max(10.0)), 0.6);
     let scale_u = ctx.animate_value_with_time(egui::Id::new("net-up-scale"), netmon::nice_scale(peak(&up).max(test.up_mbps.unwrap_or(0.0)).max(10.0)), 0.6);
     let mut start = false;
+    let mut picked = false;
+    let sel = &mut app.settings.speed_server;
     ui::card(ui, &p, |ui| {
         ui.horizontal(|ui| {
             ui::title(ui, &p, "Velocidade da internet");
@@ -484,7 +488,7 @@ fn speed_card(app: &mut App, ui: &mut egui::Ui) {
             ui::responsive_columns(ui, 3, 230.0, |ui, col| match col {
                 0 => gauge(ui, &p, "↓  Download", now_d, scale_d, p.primary, &down, test.phase == Phase::Download),
                 1 => gauge(ui, &p, "↑  Upload", now_u, scale_u, p.chart5, &up, test.phase == Phase::Upload),
-                _ => start = test_panel(ui, &p, &test),
+                _ => (start, picked) = test_panel(ui, &p, &test, sel),
             });
         } else {
             // narrower window: the two gauges side by side, the test below them
@@ -493,11 +497,14 @@ fn speed_card(app: &mut App, ui: &mut egui::Ui) {
                 _ => gauge(ui, &p, "↑  Upload", now_u, scale_u, p.chart5, &up, test.phase == Phase::Upload),
             });
             ui.add_space(12.0);
-            start = test_panel(ui, &p, &test);
+            (start, picked) = test_panel(ui, &p, &test, sel);
         }
     });
     if start {
-        mon.start_test();
+        mon.start_test(netmon::server(&app.settings.speed_server));
+    }
+    if picked {
+        app.settings.save();
     }
 }
 
@@ -525,9 +532,11 @@ fn gauge(ui: &mut egui::Ui, p: &ui::Pal, label: &str, mbps: f32, scale: f32, col
     });
 }
 
-/// The speed test: its button, its progress while it runs and the last result. True = start it.
-fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
+/// The speed test: its button, where it measures, its progress while it runs and the last result.
+/// (start it, another server was picked)
+fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest, sel: &mut String) -> (bool, bool) {
     let mut start = false;
+    let mut picked = false;
     egui::Frame::new()
         .fill(p.surface.gamma_multiply(0.4))
         .stroke(egui::Stroke::new(1.0, p.border))
@@ -549,7 +558,10 @@ fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
                 ui.add_space(8.0);
                 ui::progress(ui, p, t.progress(), p.primary, 8.0);
                 ui.add_space(8.0);
-                ui::faint(ui, p, "Leva uns 20 segundos. Para um resultado fiel, pause downloads e vídeos enquanto mede.");
+                match &t.server {
+                    Some(who) => ui::faint(ui, p, &format!("Medindo {who}. Leva uns 20 segundos: para um resultado fiel, pause downloads e vídeos enquanto mede.")),
+                    None => ui::faint(ui, p, "Procurando o servidor mais perto de você…"),
+                };
             } else {
                 if t.down_mbps.is_some() || t.up_mbps.is_some() {
                     let row = |ui: &mut egui::Ui, k: &str, v: String, unit: &str| {
@@ -579,12 +591,12 @@ fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
                     }
                     ui.add_space(4.0);
                     if let Some(w) = &t.when {
-                        let who = t.server.as_deref().unwrap_or("Cloudflare");
-                        ui::faint(ui, p, &format!("Medido às {w}, com os servidores da {who}."));
+                        let who = t.server.as_deref().unwrap_or("com os servidores da Cloudflare");
+                        ui::faint(ui, p, &format!("Medido às {w}, {who}."));
                     }
                 } else {
                     ui.label(RichText::new("Quanto a sua internet aguenta?").size(16.0).family(bold()));
-                    ui::faint(ui, p, "Mede o ping, o download e o upload máximos da conexão, em uns 20 segundos, com os servidores da Cloudflare (e um reserva em São Paulo, se ela estiver ocupada).");
+                    ui::faint(ui, p, "Mede o ping, o download e o upload máximos da conexão, em uns 20 segundos, no servidor que você escolher.");
                 }
                 if let Some(n) = &t.note {
                     ui.add_space(4.0);
@@ -594,7 +606,11 @@ fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
                     ui.add_space(4.0);
                     ui.label(RichText::new(format!("Não foi possível terminar o teste: {e}")).size(12.5).color(p.danger_ink));
                 }
-                ui.add_space(10.0);
+                ui.add_space(12.0);
+                ui.label(RichText::new("Onde medir").size(12.0).family(bold()).color(p.text3));
+                ui.add_space(4.0);
+                picked = server_picker(ui, p, sel);
+                ui.add_space(12.0);
                 let label = if t.when.is_some() { "Testar de novo" } else { "Testar velocidade" };
                 if ui::primary_btn(ui, p, label, true).clicked() {
                     start = true;
@@ -602,5 +618,179 @@ fn test_panel(ui: &mut egui::Ui, p: &ui::Pal, t: &netmon::SpeedTest) -> bool {
             }
             });
         });
-    start
+    (start, picked)
+}
+
+/// One line of text cut with "…" to fit `max_w`.
+fn elided(painter: &egui::Painter, text: &str, font: egui::FontId, color: egui::Color32, max_w: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping { max_width: max_w.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    painter.layout_job(job)
+}
+
+/// A server's round badge: its initial on the logo's diagonal gradient, with a soft shadow.
+fn server_badge(painter: &egui::Painter, center: egui::Pos2, d: f32, s: &netmon::Server) {
+    let (a, b) = (ui::hsl(s.hue, 88.0, 63.0), ui::hsl(s.hue, 78.0, 40.0));
+    let r = d / 2.0;
+    let area = egui::Rect::from_center_size(center, egui::vec2(d, d));
+    let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: b.gamma_multiply(0.4) };
+    painter.add(shadow.as_shape(area.shrink(3.0), egui::CornerRadius::same(255)));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, ui::lerp_color(a, b, 0.5));
+    let n = 48;
+    for i in 0..=n {
+        let ang = i as f32 / n as f32 * std::f32::consts::TAU;
+        let pos = center + egui::vec2(ang.cos(), ang.sin()) * r;
+        let k = ((pos.x - area.left()) + (pos.y - area.top())) / (2.0 * d);
+        mesh.colored_vertex(pos, ui::lerp_color(a, b, k.clamp(0.0, 1.0)));
+    }
+    for i in 0..n as u32 {
+        mesh.add_triangle(0, i + 1, i + 2);
+    }
+    painter.add(mesh);
+    // a smooth rim (the mesh itself has no anti-aliasing) with a touch of light on it
+    painter.circle_stroke(center, r - 0.5, egui::Stroke::new(1.2, ui::lerp_color(a, b, 0.5)));
+    painter.circle_stroke(center, r - 1.5, egui::Stroke::new(1.0, egui::Color32::WHITE.gamma_multiply(0.14)));
+    painter.text(center + egui::vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, s.initial(), egui::FontId::new(d * 0.46, bold()), egui::Color32::WHITE);
+}
+
+/// The ▾ of the picker, turning to ▴ as it opens (`t` 0..1), with round ends.
+fn chevron(painter: &egui::Painter, c: egui::Pos2, t: f32, color: egui::Color32) {
+    let f = 1.0 - 2.0 * t;
+    let pts = vec![c + egui::vec2(-5.0, -2.5 * f), c + egui::vec2(0.0, 2.5 * f), c + egui::vec2(5.0, -2.5 * f)];
+    painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(2.0, color)));
+    for q in pts {
+        painter.circle_filled(q, 1.0, color);
+    }
+}
+
+/// Where the speed test runs: the chosen server, opening into the full list. True = another was picked.
+fn server_picker(ui: &mut egui::Ui, p: &ui::Pal, sel: &mut String) -> bool {
+    let ctx = ui.ctx().clone();
+    let id = egui::Id::new("speed-server-picker");
+    // developer aid: OO_PICKER_OPEN=1 shows the list open (screenshots)
+    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or_else(|| std::env::var_os("OO_PICKER_OPEN").is_some());
+    let cur = netmon::server(sel);
+    let mut picked = false;
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 54.0), egui::Sense::click());
+    let hov = ctx.animate_bool_with_time(id.with("hov"), resp.hovered(), 0.15);
+    let t = ctx.animate_bool_with_time(id.with("open"), open, 0.22);
+    {
+        let painter = ui.painter();
+        let radius = egui::CornerRadius::same(12);
+        painter.rect_filled(rect, radius, ui::lerp_color(p.bg2, p.surface_hover, hov));
+        let edge = ui::lerp_color(ui::lerp_color(p.border, p.border_strong, hov), p.primary.gamma_multiply(0.85), t);
+        painter.rect_stroke(rect, radius, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+        server_badge(painter, rect.left_center() + egui::vec2(27.0, 0.0), 32.0, &cur);
+        let x = rect.left() + 52.0;
+        let room = rect.right() - 36.0 - x;
+        let name = elided(painter, cur.name, egui::FontId::new(14.0, bold()), p.text, room);
+        painter.galley(egui::pos2(x, rect.top() + 9.0), name, p.text);
+        let place = elided(painter, cur.place, egui::FontId::proportional(12.0), p.text3, room);
+        painter.galley(egui::pos2(x, rect.top() + 29.0), place, p.text3);
+        chevron(painter, rect.right_center() - egui::vec2(19.0, 0.0), t, ui::lerp_color(p.text3, p.text, hov.max(t)));
+    }
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        open = !open;
+    }
+    if t > 0.01 {
+        // a panel floating over the page, below the field (above it when the window ends first),
+        // sliding in a few pixels as it fades in
+        let screen = ctx.content_rect();
+        let est = ctx.data(|d| d.get_temp::<f32>(id.with("h"))).unwrap_or(600.0);
+        let room_below = screen.bottom() - 10.0 - (rect.bottom() + 8.0);
+        let room_above = rect.top() - 8.0 - (screen.top() + 10.0);
+        let below = room_below >= est || room_below >= room_above;
+        let max_h = if below { room_below } else { room_above }.max(160.0);
+        let h = est.min(max_h);
+        let slide = (1.0 - t) * 8.0;
+        let pos = if below { rect.left_bottom() + egui::vec2(0.0, 8.0 - slide) } else { rect.left_top() - egui::vec2(0.0, 8.0 + h - slide) };
+        let area = egui::Area::new(id.with("list")).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
+            ui.set_width(rect.width());
+            ui.multiply_opacity(t);
+            egui::Frame::new()
+                .fill(p.surface)
+                .stroke(egui::Stroke::new(1.0, p.border_strong))
+                .corner_radius(egui::CornerRadius::same(14))
+                .inner_margin(egui::Margin::same(6))
+                .shadow(egui::epaint::Shadow { offset: [0, 14], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 60 }) })
+                .show(ui, |ui| {
+                    ui.set_width(rect.width() - 12.0);
+                    // taller than the room there: it scrolls
+                    egui::ScrollArea::vertical().max_height(max_h - 14.0).auto_shrink([false, true]).show(ui, |ui| {
+                    let top = ui.cursor().top();
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (i, s) in netmon::SERVERS.iter().enumerate() {
+                        if i == 0 || i == 3 {
+                            if i == 3 {
+                                ui.add_space(4.0);
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(if i == 0 { "Recomendados" } else { "Em outros lugares" }).size(11.0).family(bold()).color(p.text3));
+                            });
+                            ui.add_space(2.0);
+                        }
+                        let w = ui.available_width();
+                        let (r, row) = ui.allocate_exact_size(egui::vec2(w, 46.0), egui::Sense::click());
+                        let chosen = s.id == cur.id;
+                        let h = ctx.animate_bool_with_time(row.id.with("h"), row.hovered(), 0.12);
+                        let painter = ui.painter();
+                        let radius = egui::CornerRadius::same(10);
+                        if chosen {
+                            painter.rect_filled(r, radius, p.primary_subtle.gamma_multiply(0.75 + 0.25 * h));
+                        } else if h > 0.0 {
+                            painter.rect_filled(r, radius, p.surface_hover.gamma_multiply(h));
+                        }
+                        server_badge(painter, r.left_center() + egui::vec2(24.0, 0.0), 28.0, s);
+                        let x = r.left() + 46.0;
+                        // right side: the check of the chosen one, and a tag when the upload goes elsewhere
+                        let mut right = r.right() - 10.0;
+                        if chosen {
+                            let c = egui::pos2(right - 9.0, r.center().y);
+                            let ring = netmon::Server { hue: 217.0, ..*s };
+                            server_badge(painter, c, 18.0, &netmon::Server { kind: netmon::Kind::Cloudflare, name: " ", ..ring });
+                            let tick = vec![c + egui::vec2(-4.0, 0.2), c + egui::vec2(-1.2, 3.0), c + egui::vec2(4.2, -2.8)];
+                            painter.add(egui::Shape::line(tick, egui::Stroke::new(1.8, egui::Color32::WHITE)));
+                            right -= 26.0;
+                        }
+                        if !s.full() && w >= 300.0 {
+                            let g = painter.layout_no_wrap("Só download".into(), egui::FontId::new(10.5, bold()), p.text2);
+                            let pr = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 14.0, r.center().y - g.size().y / 2.0 - 3.0), g.size() + egui::vec2(14.0, 6.0));
+                            painter.rect_filled(pr, egui::CornerRadius::same(255), p.bg2);
+                            painter.rect_stroke(pr, egui::CornerRadius::same(255), egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            painter.galley(pr.min + egui::vec2(7.0, 3.0), g, p.text2);
+                            right = pr.left() - 8.0;
+                        }
+                        let room = right - x;
+                        let name = elided(painter, s.name, egui::FontId::new(13.5, bold()), p.text, room);
+                        painter.galley(egui::pos2(x, r.top() + 6.0), name, p.text);
+                        let place = if !s.full() && w < 300.0 { format!("{} · só download", s.place) } else { s.place.to_string() };
+                        let place = elided(painter, &place, egui::FontId::proportional(11.5), p.text3, room);
+                        painter.galley(egui::pos2(x, r.top() + 25.0), place, p.text3);
+                        let tip = if s.full() { "Download e upload medidos neste servidor." } else { "Este servidor só entrega download: o upload é medido na Cloudflare." };
+                        if row.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() && open {
+                            if !chosen {
+                                *sel = s.id.to_string();
+                                picked = true;
+                            }
+                            open = false;
+                        }
+                    }
+                    // the full height of the list (not what fits now), to place it next time
+                    let full = ui.cursor().top() - top + 14.0;
+                    ctx.data_mut(|d| d.insert_temp(id.with("h"), full));
+                    });
+                });
+        });
+        // a click anywhere else, or Esc, closes it
+        let outside = ctx.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !area.response.rect.contains(q) && !rect.contains(q)));
+        if open && (outside || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+            open = false;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
+    picked
 }

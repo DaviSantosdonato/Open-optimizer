@@ -104,6 +104,9 @@ pub struct Settings {
     /// The .exe the boot entry points to (it is updated when the app moves).
     #[serde(default)]
     pub autostart_path: String,
+    /// Where the speed test runs (an id from netmon::SERVERS; empty = automatic).
+    #[serde(default)]
+    pub speed_server: String,
 }
 
 fn default_lang() -> String {
@@ -125,6 +128,7 @@ impl Default for Settings {
             language: default_lang(),
             autostart: None,
             autostart_path: String::new(),
+            speed_server: String::new(),
         }
     }
 }
