@@ -4,6 +4,7 @@ mod app;
 mod autostart;
 mod catalog;
 mod engine;
+mod netmon;
 mod splash;
 mod pages;
 mod tray;

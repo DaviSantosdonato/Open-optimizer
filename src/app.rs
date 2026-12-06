@@ -973,7 +973,13 @@ impl App {
         }
         // ~120 frames, or a few seconds when the window is covered and frames come slowly.
         let t = ctx.input(|i| i.time);
-        if (self.frames >= 120 || t >= 6.0) && !self.shot_requested {
+        // OO_SHOT_SECS: wait longer, for pages that measure something first (Rede)
+        let wait = std::env::var("OO_SHOT_SECS").ok().and_then(|s| s.parse::<f64>().ok());
+        let ready = match wait {
+            Some(w) => t >= w,
+            None => self.frames >= 120 || t >= 6.0,
+        };
+        if ready && !self.shot_requested {
             self.shot_requested = true;
             let slot = self.shot.clone();
             let c = ctx.clone();
@@ -997,7 +1003,7 @@ impl App {
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if self.frames > 2000 || t > 90.0 {
+        if (wait.is_none() && self.frames > 2000) || t > 90.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
