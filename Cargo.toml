@@ -3,7 +3,7 @@ name = "open_optimizer"
 version = "3.5.8"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/DaviSantosdonato/Open-optimizer"
+repository = "https://github.com/OpenWorld-lab/Open-Optimizer"
 description = "Open Optimizer - otimizador de Windows com todas as opcoes liberadas"
 
 [[bin]]

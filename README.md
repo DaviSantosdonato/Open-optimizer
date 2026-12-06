@@ -4,7 +4,7 @@ Otimizador de Windows gratuito e de código aberto, **com todas as opções libe
 Feito em Rust com [egui](https://github.com/emilk/egui).
 
 [![Licença: MIT OR Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-MIT%20%2F%20Apache--2.0-blue)](#licença)
-[![Download](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDaviSantosdonato%2FOpen-optimizer%2Fmain%2FCargo.toml&query=%24.package.version&label=download&prefix=v&color=1d4ed8)](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)
+[![Download](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FOpenWorld-lab%2FOpen-Optimizer%2Fmain%2FCargo.toml&query=%24.package.version&label=download&prefix=v&color=1d4ed8)](https://github.com/OpenWorld-lab/Open-Optimizer/releases/latest)
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -85,7 +85,7 @@ A escolha fica salva. Servidores longe dão números menores, porque a distânci
 
 Requisitos: Windows 10 ou 11 (64 bits).
 
-1. Baixe o **[OpenOptimizer.exe](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest/download/OpenOptimizer.exe)** (página da versão: [Releases](https://github.com/DaviSantosdonato/Open-optimizer/releases/latest)).
+1. Baixe o **[OpenOptimizer.exe](https://github.com/OpenWorld-lab/Open-Optimizer/releases/latest/download/OpenOptimizer.exe)** (página da versão: [Releases](https://github.com/OpenWorld-lab/Open-Optimizer/releases/latest)).
 2. Dê dois cliques no arquivo. Não precisa instalar nada.
 
 Se o Windows SmartScreen avisar que o app é desconhecido, clique em **Mais informações → Executar assim mesmo** (o executável não é assinado digitalmente).

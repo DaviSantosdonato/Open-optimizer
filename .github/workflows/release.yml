@@ -54,6 +54,9 @@ jobs:
           $info | ConvertTo-Json | Set-Content build.json -Encoding utf8NoBOM
           # the .exe first, then the note that points to it: an app that reads the note always
           # finds that .exe already there (and checks its SHA-256 before installing)
+          # first publish in a new repository: create the release the app looks at
+          gh release view v1.0.0 *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create v1.0.0 --title "Open Optimizer $version" --notes "Baixe o **OpenOptimizer.exe** abaixo e dê dois cliques. Não precisa instalar nada." }
           gh release upload v1.0.0 OpenOptimizer.exe --clobber
           gh release upload v1.0.0 build.json --clobber
           # the tag stays v1.0.0 (installed copies look for updates there); the title shows the version

@@ -27,7 +27,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where every build is published. The tag stays "v1.0.0" on purpose: the copies already
 /// installed look for updates at this address. The version number lives in build.json (and in
 /// the release's title).
-const BASE: &str = "https://github.com/DaviSantosdonato/Open-optimizer/releases/download/v1.0.0/";
+const BASE: &str = "https://github.com/OpenWorld-lab/Open-Optimizer/releases/download/v1.0.0/";
 /// Passed to the new .exe with the old one's process id: it waits for that one to close first
 /// (otherwise it would find it still open and just bring its window up).
 pub const AFTER_ARG: &str = "--after-update";

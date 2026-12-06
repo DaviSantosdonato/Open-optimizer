@@ -302,7 +302,7 @@ const LICENSE_APACHE: &str = include_str!("../../LICENSE-APACHE");
 const THIRD_PARTY: &str = include_str!("../../THIRD_PARTY_LICENSES.md");
 /// name, version, license, repository (made by tools/third_party_licenses.py)
 const THIRD_PARTY_LIST: &str = include_str!("../../assets/third_party.tsv");
-const REPO: &str = "https://github.com/DaviSantosdonato/Open-optimizer";
+const REPO: &str = "https://github.com/OpenWorld-lab/Open-Optimizer";
 
 /// Short, friendly name of a license expression, for the pills.
 fn short_license(l: &str) -> &'static str {
