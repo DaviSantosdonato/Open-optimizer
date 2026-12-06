@@ -27,6 +27,14 @@ Feito em Rust com [egui](https://github.com/emilk/egui).
 
 **Tudo é reversível:** antes de cada mudança o valor anterior é salvo no Histórico (`%APPDATA%\OpenOptimizer\history.json`) e pode ser desfeito, um por um ou tudo de uma vez. Um ponto de restauração do Windows é criado antes da primeira otimização.
 
+**O que cada ajuste faz de verdade:** todo ajuste é uma mudança concreta no Windows (valor de registro, serviço, tarefa agendada ou comando como `powercfg`, `netsh` e `bcdedit`), e o app lê o estado real do sistema para mostrar o que está aplicado. Os ajustes que dependem do seu hardware ou da edição do Windows conferem antes de mudar:
+
+- se o PC já está do jeito pedido, o app diz **"já estava assim"** e não registra nada para desfazer;
+- se a placa de rede não tem a opção (comum em Wi-Fi), se a placa de vídeo não é AMD, se o processador é híbrido (Intel 12ª geração ou mais nova, Ryzen X3D de dois CCDs) ou se a opção só vale no Windows Enterprise/Education, o app **avisa que não se aplica** em vez de fingir que aplicou;
+- ao desfazer, volta **exatamente o valor que estava antes** (plano de energia, placa de rede, configuração de boot, MSI e afinidade da GPU), e não um "padrão" que poderia deixar o PC pior.
+
+Seja realista quanto ao efeito: remover tarefas, telemetria e apps de fábrica e liberar espaço em disco dá ganhos reais, mas modestos. Vários ajustes de "FPS" e "input lag" mudam pouco num PC moderno; eles servem para tirar gargalos específicos, não para dobrar o desempenho.
+
 ## Prints
 
 ### Abertura

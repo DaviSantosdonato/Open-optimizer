@@ -71,10 +71,40 @@ impl History {
         data_dir().join("history.json")
     }
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
+        let mut h: History = std::fs::read_to_string(Self::path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if h.fix_old_reverts() {
+            h.save();
+        }
+        h
+    }
+    /// Older versions undid some changes with a fixed command that could leave the PC worse than
+    /// before (forcing the HPET on, switching RSS / LSO / RSC off even where they were on from
+    /// the factory). The state before those changes was not recorded, so their undo now leaves
+    /// things as they are instead of guessing.
+    fn fix_old_reverts(&mut self) -> bool {
+        const OLD: &[(&str, &str)] = &[
+            ("remove-forced-hpet", "bcdedit /set useplatformclock true"),
+            ("enable-nic-rss", "Set-NetAdapterRss -Name $_.Name -Enabled $false"),
+            ("enable-nic-offloads", "Set-NetAdapterLso -Name $_.Name -IPv4Enabled $false"),
+            ("enable-nic-rsc", "Set-NetAdapterRsc -Name $_.Name -IPv4Enabled $false"),
+            ("disable-nic-eee", "'*EEE' -RegistryValue 1"),
+            ("reduce-nic-interrupt-moderation", "'*InterruptModeration' -RegistryValue 1"),
+        ];
+        let mut changed = false;
+        for e in self.entries.iter_mut().filter(|e| e.active) {
+            for b in e.backups.iter_mut() {
+                if let Backup::Ps { revert } = b
+                    && OLD.iter().any(|(id, old)| e.id == *id && revert.contains(old))
+                {
+                    *revert = "$null # o estado anterior não foi registrado por esta versão antiga; nada a desfazer".into();
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
     pub fn save(&self) {
         if let Ok(s) = serde_json::to_string_pretty(self) {
@@ -104,6 +134,9 @@ fn svc_path(name: &str) -> String {
 /// Is this tweak in effect right now? Registry, service and key steps are read live;
 /// steps that can only run (PowerShell, scheduled tasks) are known from the history.
 pub fn status(t: &Tweak, hist: &History) -> TState {
+    if let Some(why) = not_for_this_pc(t) {
+        return TState::Unsupported(why);
+    }
     let mut checked = 0;
     let mut matched = 0;
     let mut svc_total = 0;
@@ -149,6 +182,23 @@ pub fn status(t: &Tweak, hist: &History) -> TState {
     }
 }
 
+/// Options that Windows itself ignores on this PC's edition.
+fn not_for_this_pc(t: &Tweak) -> Option<String> {
+    use std::sync::OnceLock;
+    static EDITION: OnceLock<String> = OnceLock::new();
+    let ed = EDITION.get_or_init(|| match win::reg_read(Hive::Hklm, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID") {
+        Some(RegData::Sz(s)) => s,
+        _ => String::new(),
+    });
+    let business = ["Enterprise", "Education", "Server", "IoT"].iter().any(|k| ed.contains(k));
+    match t.id {
+        "skip-lock-screen" if !ed.is_empty() && !business => {
+            Some("O Windows só respeita essa opção nas edições Enterprise e Education. No Home e no Pro ela não tem efeito.".into())
+        }
+        _ => None,
+    }
+}
+
 pub fn statuses(tweaks: &[Tweak], hist: &History) -> HashMap<String, TState> {
     tweaks.iter().map(|t| (t.id.to_string(), status(t, hist))).collect()
 }
@@ -178,44 +228,107 @@ pub fn needs_admin(t: &Tweak) -> bool {
     t.ops.iter().any(|op| matches!(op, Op::Ps(..) | Op::Svc(..) | Op::Task(..) | Op::Reg(Hive::Hklm, ..) | Op::Key(Hive::Hklm, ..)))
 }
 
-fn apply_one(t: &Tweak) -> Result<Vec<Backup>, String> {
+/// What applying one optimization did.
+enum Outcome {
+    /// Changed: these backups undo it.
+    Applied(Vec<Backup>),
+    /// The PC was already set this way; nothing changed and nothing to undo.
+    Already,
+}
+
+/// Is a scheduled task enabled? None when it doesn't exist on this Windows.
+fn task_enabled(path: &str) -> Option<bool> {
+    let xml = win::cmd("schtasks.exe", &["/Query", "/TN", path, "/XML"]).ok()?;
+    // the task's own switch is the <Enabled> inside <Settings> (triggers have their own)
+    let settings = &xml[xml.find("<Settings>")?..];
+    let flag = settings.find("<Enabled>").map(|i| &settings[i + 9..]);
+    Some(!flag.is_some_and(|f| f.trim_start().starts_with("false")))
+}
+
+fn apply_one(t: &Tweak) -> Result<Outcome, String> {
     if needs_admin(t) && !win::is_admin() {
         return Err("Precisa de administrador: abra o Open Optimizer como administrador.".into());
     }
     let mut backups = Vec::new();
+    let mut already = 0;
+    let mut missing_tasks = 0;
+    let mut tasks = 0;
     for op in &t.ops {
-        match op {
-            Op::Reg(h, p, n, v) => {
-                let prev = win::reg_read(*h, p, n);
-                backups.push(Backup::Reg { hive: (*h).into(), path: p.to_string(), name: n.to_string(), prev });
-                win::reg_write(*h, p, n, &RegData::from_val(v))?;
-            }
-            Op::Svc(name, start) => {
-                let p = svc_path(name);
-                if !win::key_exists(Hive::Hklm, &p) {
-                    continue;
+        let r: Result<(), String> = (|| {
+            match op {
+                Op::Reg(h, p, n, v) => {
+                    let prev = win::reg_read(*h, p, n);
+                    let want = RegData::from_val(v);
+                    if prev.as_ref() == Some(&want) {
+                        already += 1;
+                        return Ok(());
+                    }
+                    backups.push(Backup::Reg { hive: (*h).into(), path: p.to_string(), name: n.to_string(), prev });
+                    win::reg_write(*h, p, n, &want)?;
                 }
-                let prev = win::reg_read(Hive::Hklm, &p, "Start");
-                backups.push(Backup::Reg { hive: HiveS::Hklm, path: p.clone(), name: "Start".into(), prev });
-                win::reg_write(Hive::Hklm, &p, "Start", &RegData::Dw(*start))?;
-            }
-            Op::Key(h, p) => {
-                let existed = win::key_exists(*h, p);
-                backups.push(Backup::Key { hive: (*h).into(), path: p.to_string(), existed });
-                win::key_create_default(*h, p)?;
-            }
-            Op::Task(path) => {
-                if win::cmd("schtasks.exe", &["/Change", "/TN", path, "/Disable"]).is_ok() {
-                    backups.push(Backup::Task { path: path.to_string() });
+                Op::Svc(name, start) => {
+                    let p = svc_path(name);
+                    if !win::key_exists(Hive::Hklm, &p) {
+                        return Ok(());
+                    }
+                    let prev = win::reg_read(Hive::Hklm, &p, "Start");
+                    if prev == Some(RegData::Dw(*start)) {
+                        already += 1;
+                        return Ok(());
+                    }
+                    backups.push(Backup::Reg { hive: HiveS::Hklm, path: p.clone(), name: "Start".into(), prev });
+                    win::reg_write(Hive::Hklm, &p, "Start", &RegData::Dw(*start))?;
+                }
+                Op::Key(h, p) => {
+                    let existed = win::key_exists(*h, p);
+                    if existed && win::reg_read(*h, p, "") == Some(RegData::Sz(String::new())) {
+                        already += 1;
+                        return Ok(());
+                    }
+                    backups.push(Backup::Key { hive: (*h).into(), path: p.to_string(), existed });
+                    win::key_create_default(*h, p)?;
+                }
+                Op::Task(path) => {
+                    tasks += 1;
+                    match task_enabled(path) {
+                        None => missing_tasks += 1,
+                        // already off: leave it, and don't turn it on when undoing
+                        Some(false) => already += 1,
+                        Some(true) => {
+                            win::cmd("schtasks.exe", &["/Change", "/TN", path, "/Disable"])?;
+                            backups.push(Backup::Task { path: path.to_string() });
+                        }
+                    }
+                }
+                Op::Ps(apply, revert) => {
+                    let out = win::ps(apply)?;
+                    let undo: Vec<&str> = out.lines().filter_map(|l| l.trim().strip_prefix("OO-REVERT:")).collect();
+                    if !undo.is_empty() {
+                        backups.push(Backup::Ps { revert: undo.join("\n") });
+                    } else if out.lines().any(|l| l.trim() == "OO-ALREADY") {
+                        already += 1;
+                    } else if !revert.is_empty() {
+                        backups.push(Backup::Ps { revert: revert.to_string() });
+                    }
                 }
             }
-            Op::Ps(apply, revert) => {
-                win::ps(apply)?;
-                backups.push(Backup::Ps { revert: revert.to_string() });
-            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            // leave the PC as it was: undo what this optimization already changed
+            let _ = restore_backups(&backups);
+            return Err(e);
         }
     }
-    Ok(backups)
+    if backups.is_empty() {
+        if tasks > 0 && missing_tasks == tasks && already == 0 {
+            return Err("Estas tarefas não existem neste Windows.".into());
+        }
+        if already > 0 || missing_tasks > 0 {
+            return Ok(Outcome::Already);
+        }
+    }
+    Ok(Outcome::Applied(backups))
 }
 
 pub fn restore_backups(backups: &[Backup]) -> Result<(), String> {
@@ -267,7 +380,8 @@ pub fn apply(tweaks: &[Tweak], ids: &[String], hist: &mut History, make_restore_
             TState::NotApplied => {}
         }
         match apply_one(t) {
-            Ok(backups) => {
+            Ok(Outcome::Already) => rep.already.push(id.clone()),
+            Ok(Outcome::Applied(backups)) => {
                 hist.entries.push(Entry {
                     id: t.id.into(),
                     title: t.title.into(),
@@ -391,4 +505,23 @@ fn local_offset_secs() -> i64 {
             _ => 0,
         }
     })
+}
+
+#[cfg(test)]
+mod checks {
+    /// Reads a few scheduled tasks the way apply does (needs OO_TASK_CHECK; reads only).
+    #[test]
+    fn task_states() {
+        if std::env::var_os("OO_TASK_CHECK").is_none() {
+            return;
+        }
+        for p in [
+            r"\Microsoft\Windows\Device Information\Device",
+            r"\Microsoft\Windows\Defrag\ScheduledDefrag",
+            r"\Microsoft\Windows\Nao\Existe",
+            r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
+        ] {
+            println!("{p} => {:?}", super::task_enabled(p));
+        }
+    }
 }

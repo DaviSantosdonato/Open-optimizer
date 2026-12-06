@@ -93,6 +93,46 @@ fn t(
 use Restart::{Logon as LG, None as NR, Reboot as RB};
 use Risk::{High as HI, Low as LO, Medium as MD};
 
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+// Scripts that change something only they can read back (power plan, network card, boot
+// settings) print `OO-REVERT:<command>` for each value they change, so undoing brings back
+// exactly what was there before, and `OO-ALREADY` when the PC was already set that way.
+
+/// A power plan setting on the plan in use: on AC (and on battery when `dc`).
+fn pwr(sub: &str, set: &str, val: u32, dc: bool) -> &'static str {
+    let mut s = String::from(r#"function OOPwr($s, $g, $dc) { $l = @(powercfg /qh scheme_current $s $g | Where-Object { $_ -match ':\s*0x[0-9a-fA-F]+\s*$' }); if ($l.Count -lt 2) { throw 'O plano de energia em uso não tem essa opção.' }; $i = if ($dc) { -1 } else { -2 }; [Convert]::ToInt32(($l[$i] -replace '.*0x', '').Trim(), 16) }; $ch = 0; "#);
+    let modes: &[(&str, &str)] = if dc { &[("ac", "$false"), ("dc", "$true")] } else { &[("ac", "$false")] };
+    for (m, flag) in modes {
+        s.push_str(&format!(
+            r#"$old = OOPwr '{sub}' '{set}' {flag}; if ($old -ne {val}) {{ powercfg -set{m}valueindex scheme_current {sub} {set} {val} | Out-Null; if ($LASTEXITCODE) {{ throw 'O powercfg não aceitou o valor.' }}; "OO-REVERT:powercfg -set{m}valueindex scheme_current {sub} {set} $old | Out-Null"; $ch++ }}; "#
+        ));
+    }
+    s.push_str(r#"if ($ch) { powercfg -setactive scheme_current | Out-Null; 'OO-REVERT:powercfg -setactive scheme_current | Out-Null' } else { 'OO-ALREADY' }"#);
+    leak(s)
+}
+
+/// Run `body` for each connected network card. The body counts the cards that have the option
+/// in `$n` and the changes in `$ch`; `$nm` is the card's name, quoted for the revert command.
+fn nic_each(body: &str) -> &'static str {
+    leak(format!(
+        r#"$n = 0; $ch = 0; foreach ($a in (Get-NetAdapter -Physical | Where-Object Status -eq 'Up')) {{ $nm = $a.Name -replace "'", "''"; {body} }}; if (-not $n) {{ throw 'A sua placa de rede não tem essa opção (é comum em Wi-Fi e em placas mais simples).' }}; if (-not $ch) {{ 'OO-ALREADY' }}"#
+    ))
+}
+
+/// An advanced property of the network card (`*EEE`, `*InterruptModeration`...), set to `val`
+/// (a PowerShell expression that can read the property as `$p`).
+fn nic_adv(kw: &str, val: &str) -> &'static str {
+    nic_each(&format!(
+        r#"$p = Get-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '{kw}' -ErrorAction SilentlyContinue; if (-not $p) {{ continue }}; $new = {val}; if ($null -eq $new) {{ continue }}; $n++; $old = [string]($p.RegistryValue | Select-Object -First 1); if ($old -ne [string]$new) {{ Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword '{kw}' -RegistryValue $new; "OO-REVERT:Set-NetAdapterAdvancedProperty -Name '$nm' -RegistryKeyword '{kw}' -RegistryValue '$old' -ErrorAction SilentlyContinue"; $ch++ }}"#
+    ))
+}
+
+/// Refuses on processors where parking picks the right cores (hybrid Intel, dual-CCD Ryzen X3D).
+const PS_NOT_HYBRID: &str = r#"$cpu = [string](Get-CimInstance Win32_Processor | Select-Object -First 1).Name; if ($cpu -match '(?i)(1[2-9]th Gen|Core\(TM\) Ultra|Core Ultra|\b(79|99)[05]0X3D\b)') { throw "Não recomendado para o seu processador ($($cpu.Trim())): nele o Windows usa o estacionamento de núcleos para escolher os núcleos certos." }; "#;
+
 pub fn all() -> Vec<Tweak> {
     vec![
         // ---------------- Privacidade e Telemetria ----------------
@@ -166,30 +206,25 @@ pub fn all() -> Vec<Tweak> {
         ]),
         t("disable-fullscreen-optimizations", "gaming", MD, NR, "Desativar otimizações de tela cheia", "Jogos em tela cheia voltam ao modo exclusivo clássico.", Some("Alternar com Alt+Tab fica mais lento e sobreposições (Discord, Game Bar) podem não aparecer."), vec![
             Reg(Hkcu, r"System\GameConfigStore", "GameDVR_FSEBehaviorMode", Dw(2)),
+            Reg(Hkcu, r"System\GameConfigStore", "GameDVR_FSEBehavior", Dw(2)),
+            Reg(Hkcu, r"System\GameConfigStore", "GameDVR_HonorUserFSEBehaviorMode", Dw(1)),
+            Reg(Hkcu, r"System\GameConfigStore", "GameDVR_DXGIHonorFSEWindowsCompatible", Dw(1)),
         ]),
         // ---------------- CPU e Kernel ----------------
-        t("remove-forced-hpet", "cpu", LO, RB, "Remover o HPET forçado no boot", "Tira o relógio de plataforma forçado na configuração de boot e deixa o Windows escolher o timer mais rápido.", None, vec![
-            Ps(
-                "$o = (bcdedit /enum '{current}' | Out-String); if ($LASTEXITCODE) { throw 'Não foi possível ler a configuração de boot.' }; if ($o -match '(?im)^\\s*useplatformclock\\s') { bcdedit /deletevalue useplatformclock | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não removeu o useplatformclock.' } }",
-                "bcdedit /set useplatformclock true | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não gravou o useplatformclock.' }",
-            ),
+        t("remove-forced-hpet", "cpu", LO, RB, "Remover o HPET forçado no boot", "Se a configuração de boot força o relógio de plataforma (HPET), tira essa trava e deixa o Windows escolher o timer mais rápido. Se nada estiver forçado, não há o que mudar.", None, vec![
+            Ps(r#"$o = (bcdedit /enum '{current}' | Out-String); if ($LASTEXITCODE) { throw 'Não foi possível ler a configuração de boot.' }; $m = [regex]::Match($o, '(?im)^\s*useplatformclock\s+(\S+)'); if (-not $m.Success) { 'OO-ALREADY' } else { $v = if ($m.Groups[1].Value -match '(?i)^(yes|sim|true|on)$') { 'true' } else { 'false' }; bcdedit /deletevalue useplatformclock | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não removeu o useplatformclock.' }; "OO-REVERT:bcdedit /set useplatformclock $v | Out-Null" }"#, ""),
         ]),
         t("disable-epp-power-saving", "cpu", MD, NR, "Priorizar desempenho do processador", "Ajusta a preferência de energia do processador (EPP) para desempenho máximo na tomada.", Some("O processador esquenta mais e o consumo de energia sobe."), vec![
-            Ps("powercfg -setacvalueindex scheme_current sub_processor PERFEPP 0 | Out-Null; powercfg -setactive scheme_current | Out-Null",
-               "powercfg -setacvalueindex scheme_current sub_processor PERFEPP 33 | Out-Null; powercfg -setactive scheme_current | Out-Null"),
+            Ps(pwr("sub_processor", "PERFEPP", 0, false), ""),
         ]),
         t("disable-power-throttling", "cpu", MD, NR, "Desativar Power Throttling", "Impede o Windows de reduzir a velocidade de programas em segundo plano para economizar energia.", Some("Em notebooks a bateria dura menos."), vec![
             Reg(Hklm, r"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", "PowerThrottlingOff", Dw(1)),
         ]),
-        t("disable-core-parking", "cpu", MD, NR, "Desativar Core Parking", "Mantém todos os núcleos acordados, sem o atraso de religar um núcleo estacionado.", Some("Não use em CPUs híbridas (Intel 12ª geração ou mais nova) nem em Ryzen X3D de dois CCDs."), vec![
-            Ps("powercfg -setacvalueindex scheme_current sub_processor CPMINCORES 100 | Out-Null; powercfg -setdcvalueindex scheme_current sub_processor CPMINCORES 100 | Out-Null; powercfg -setactive scheme_current | Out-Null",
-               "powercfg -setacvalueindex scheme_current sub_processor CPMINCORES 5 | Out-Null; powercfg -setdcvalueindex scheme_current sub_processor CPMINCORES 5 | Out-Null; powercfg -setactive scheme_current | Out-Null"),
+        t("disable-core-parking", "cpu", MD, NR, "Desativar Core Parking", "Mantém todos os núcleos acordados, sem o atraso de religar um núcleo estacionado.", Some("Não vale para CPUs híbridas (Intel 12ª geração ou mais nova, Core Ultra) nem Ryzen X3D de dois CCDs: nelas o app recusa o ajuste."), vec![
+            Ps(leak(format!("{PS_NOT_HYBRID}{}", pwr("sub_processor", "CPMINCORES", 100, true))), ""),
         ]),
         t("disable-dynamic-tick", "cpu", MD, RB, "Desativar Dynamic Tick", "O timer do sistema passa a bater em intervalo fixo, o que deixa o tempo de resposta mais constante. Requer reiniciar.", Some("Aumenta um pouco o consumo de energia em repouso."), vec![
-            Ps(
-                "bcdedit /set disabledynamictick yes | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não gravou o disabledynamictick.' }",
-                "$o = (bcdedit /enum '{current}' | Out-String); if ($o -match '(?im)^\\s*disabledynamictick\\s') { bcdedit /deletevalue disabledynamictick | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não removeu o disabledynamictick.' } }",
-            ),
+            Ps(r#"$o = (bcdedit /enum '{current}' | Out-String); if ($LASTEXITCODE) { throw 'Não foi possível ler a configuração de boot.' }; $m = [regex]::Match($o, '(?im)^\s*disabledynamictick\s+(\S+)'); if ($m.Success -and $m.Groups[1].Value -match '(?i)^(yes|sim|true|on)$') { 'OO-ALREADY' } else { bcdedit /set disabledynamictick yes | Out-Null; if ($LASTEXITCODE) { throw 'O bcdedit não gravou o disabledynamictick.' }; if ($m.Success) { 'OO-REVERT:bcdedit /set disabledynamictick no | Out-Null' } else { 'OO-REVERT:bcdedit /deletevalue disabledynamictick | Out-Null' } }"#, ""),
         ]),
         t("disable-cpu-mitigations", "cpu", HI, RB, "Desativar mitigações de CPU (Spectre/Meltdown)", "Recupera um pouco de desempenho de CPU desligando as proteções contra Spectre e Meltdown. Requer reiniciar.", Some("Só ative se você confia em tudo que roda neste PC: sem a proteção, um programa malicioso pode ler memória de outros processos."), vec![
             Reg(Hklm, MM, "FeatureSettingsOverride", Dw(3)),
@@ -206,16 +241,13 @@ pub fn all() -> Vec<Tweak> {
             Reg(Hklm, GFX, "TdrDelay", Dw(10)),
         ]),
         t("gpu-msi-mode", "gpu", HI, RB, "Ativar MSI mode na GPU", "A placa de vídeo passa a usar interrupções por mensagem (MSI), com menos latência. Requer reiniciar.", Some("Se a placa não suportar MSI, o driver pode não iniciar. Tenha um ponto de restauração."), vec![
-            Ps(Box::leak(format!("{PS_GPU}$p = Join-Path $base 'MessageSignaledInterruptProperties'; New-Item -Path $p -Force | Out-Null; Set-ItemProperty -LiteralPath $p -Name MSISupported -Value 1 -Type DWord").into_boxed_str()),
-               Box::leak(format!("{PS_GPU}$p = Join-Path $base 'MessageSignaledInterruptProperties'; if (Test-Path -LiteralPath $p) {{ Remove-ItemProperty -LiteralPath $p -Name MSISupported -ErrorAction SilentlyContinue }}").into_boxed_str())),
+            Ps(leak(format!("{PS_GPU}{}", r#"$p = Join-Path $base 'MessageSignaledInterruptProperties'; $old = (Get-ItemProperty -LiteralPath $p -ErrorAction SilentlyContinue).MSISupported; if ($old -eq 1) { 'OO-ALREADY' } else { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p | Out-Null }; Set-ItemProperty -LiteralPath $p -Name MSISupported -Value 1 -Type DWord; if ($null -eq $old) { "OO-REVERT:Remove-ItemProperty -LiteralPath '$p' -Name MSISupported -ErrorAction SilentlyContinue" } else { "OO-REVERT:Set-ItemProperty -LiteralPath '$p' -Name MSISupported -Value $old -Type DWord" } }"#)), ""),
         ]),
         t("gpu-interrupt-affinity", "gpu", HI, RB, "Fixar interrupções da GPU", "Fixa as interrupções da placa de vídeo em um núcleo dedicado. Requer reiniciar.", Some("Precisa de pelo menos 4 processadores lógicos. Em alguns PCs pode piorar a latência."), vec![
-            Ps(Box::leak(format!("{PS_GPU}if ([int]$env:NUMBER_OF_PROCESSORS -lt 4) {{ throw 'Precisa de pelo menos 4 processadores lógicos.' }}; $p = Join-Path $base 'Affinity Policy'; New-Item -Path $p -Force | Out-Null; Set-ItemProperty -LiteralPath $p -Name DevicePolicy -Value 4 -Type DWord; Set-ItemProperty -LiteralPath $p -Name AssignmentSetOverride -Value ([byte[]](4,0,0,0,0,0,0,0)) -Type Binary").into_boxed_str()),
-               Box::leak(format!("{PS_GPU}$p = Join-Path $base 'Affinity Policy'; if (Test-Path -LiteralPath $p) {{ Remove-ItemProperty -LiteralPath $p -Name DevicePolicy,AssignmentSetOverride -ErrorAction SilentlyContinue }}").into_boxed_str())),
+            Ps(leak(format!("{PS_GPU}{}", r#"if ([int]$env:NUMBER_OF_PROCESSORS -lt 4) { throw 'Precisa de pelo menos 4 processadores lógicos.' }; $p = Join-Path $base 'Affinity Policy'; $i = Get-ItemProperty -LiteralPath $p -ErrorAction SilentlyContinue; $oldP = $i.DevicePolicy; $oldA = $i.AssignmentSetOverride; if ($oldP -eq 4 -and (($oldA -join ',') -eq '4,0,0,0,0,0,0,0')) { 'OO-ALREADY' } else { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p | Out-Null }; Set-ItemProperty -LiteralPath $p -Name DevicePolicy -Value 4 -Type DWord; Set-ItemProperty -LiteralPath $p -Name AssignmentSetOverride -Value ([byte[]](4,0,0,0,0,0,0,0)) -Type Binary; if ($null -eq $oldP) { "OO-REVERT:Remove-ItemProperty -LiteralPath '$p' -Name DevicePolicy -ErrorAction SilentlyContinue" } else { "OO-REVERT:Set-ItemProperty -LiteralPath '$p' -Name DevicePolicy -Value $oldP -Type DWord" }; if ($null -eq $oldA) { "OO-REVERT:Remove-ItemProperty -LiteralPath '$p' -Name AssignmentSetOverride -ErrorAction SilentlyContinue" } else { "OO-REVERT:Set-ItemProperty -LiteralPath '$p' -Name AssignmentSetOverride -Value ([byte[]]($($oldA -join ','))) -Type Binary" } }"#)), ""),
         ]),
         t("amd-disable-ulps", "gpu", MD, RB, "Desativar o ULPS da Radeon", "Impede a placa AMD de entrar no modo de energia ultrabaixa, que causa travadas ao acordar.", Some("Só vale para placas AMD Radeon. A placa consome um pouco mais em repouso."), vec![
-            Ps(Box::leak(format!("{PS_AMD}Set-ItemProperty -LiteralPath $p -Name EnableUlps -Value 0 -Type DWord").into_boxed_str()),
-               Box::leak(format!("{PS_AMD}Set-ItemProperty -LiteralPath $p -Name EnableUlps -Value 1 -Type DWord").into_boxed_str())),
+            Ps(leak(format!("{PS_AMD}{}", r#"$old = (Get-ItemProperty -LiteralPath $p -ErrorAction SilentlyContinue).EnableUlps; if ($old -eq 0) { 'OO-ALREADY' } else { Set-ItemProperty -LiteralPath $p -Name EnableUlps -Value 0 -Type DWord; if ($null -eq $old) { "OO-REVERT:Remove-ItemProperty -LiteralPath '$p' -Name EnableUlps -ErrorAction SilentlyContinue" } else { "OO-REVERT:Set-ItemProperty -LiteralPath '$p' -Name EnableUlps -Value $old -Type DWord" } }"#)), ""),
         ]),
         // ---------------- Desempenho e Interface ----------------
         t("disable-startup-delay", "performance", LO, NR, "Remover atraso de inicialização", "Os programas da inicialização abrem logo, sem a espera artificial do Explorer.", None, vec![
@@ -243,12 +275,11 @@ pub fn all() -> Vec<Tweak> {
             Reg(Hkcu, r"Software\Microsoft\Windows\DWM", "AlwaysHibernateThumbnails", Dw(0)),
         ]),
         t("disable-memory-compression", "performance", MD, RB, "Desativar compressão de memória", "Para de comprimir páginas da RAM, poupando CPU. Só vale com 16 GB ou mais.", Some("Com menos de 16 GB de RAM deixaria o PC mais lento."), vec![
-            Ps("$r = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; if ($r -lt 15GB) { throw 'Precisa de 16 GB de RAM ou mais.' }; Disable-MMAgent -mc", "Enable-MMAgent -mc"),
+            Ps(r#"$r = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory; if ($r -lt 15GB) { throw 'Precisa de 16 GB de RAM ou mais.' }; if (-not (Get-MMAgent).MemoryCompression) { 'OO-ALREADY' } else { Disable-MMAgent -mc; 'OO-REVERT:Enable-MMAgent -mc' }"#, ""),
         ]),
         // ---------------- Rede ----------------
         t("disable-nic-eee", "network", MD, NR, "Desligar o Energy-Efficient Ethernet", "A placa de rede cabeada deixa de economizar energia entre pacotes, o que evita picos de latência.", Some("Consumo um pouco maior. Sem efeito em Wi-Fi."), vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*EEE' -RegistryValue 0 -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*EEE' -RegistryValue 1 -ErrorAction SilentlyContinue }"),
+            Ps(nic_adv("*EEE", "0"), ""),
         ]),
         t("disable-network-throttling", "network", MD, NR, "Desativar limitação de rede", "Remove o limite que o Windows impõe ao tráfego de rede enquanto toca mídia.", Some("Em PCs fracos, áudio e vídeo podem engasgar durante downloads pesados."), vec![
             Reg(Hklm, SYSPROF, "NetworkThrottlingIndex", Dw(0xFFFF_FFFF)),
@@ -259,36 +290,29 @@ pub fn all() -> Vec<Tweak> {
         t("disable-ipv6", "network", HI, RB, "Desabilitar IPv6", "Desliga o IPv6 em todas as conexões e deixa só o IPv4.", Some("Alguns provedores, jogos e o Xbox Live dependem de IPv6. Reverta se algo parar de conectar."), vec![
             Reg(Hklm, r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters", "DisabledComponents", Dw(255)),
         ]),
-        t("optimize-tcp-autotuning", "network", LO, NR, "Otimizar TCP Auto-Tuning", "Deixa a janela de recepção do TCP no ajuste automático normal, o mais rápido para a maioria das conexões.", None, vec![
-            Ps("netsh interface tcp set global autotuninglevel=normal | Out-Null", "netsh interface tcp set global autotuninglevel=normal | Out-Null"),
+        t("optimize-tcp-autotuning", "network", LO, NR, "Otimizar TCP Auto-Tuning", "Se o ajuste automático da janela do TCP estiver limitado ou desligado, volta para o normal, o mais rápido para a maioria das conexões. Se já estiver no normal (o padrão), não há o que mudar.", None, vec![
+            Ps(r#"$s = Get-NetTCPSetting -SettingName Internet -ErrorAction SilentlyContinue; $old = [string]$s.AutoTuningLevelLocal; if (-not $old) { throw 'Não foi possível ler o ajuste do TCP.' }; if ($old -eq 'Normal') { 'OO-ALREADY' } else { netsh interface tcp set global autotuninglevel=normal | Out-Null; if ($LASTEXITCODE) { throw 'O netsh não aceitou o ajuste.' }; "OO-REVERT:netsh interface tcp set global autotuninglevel=$($old.ToLower()) | Out-Null" }"#, ""),
         ]),
         t("enable-nic-rss", "network", LO, NR, "Ativar Receive Side Scaling (RSS)", "Distribui o processamento da rede entre vários núcleos.", None, vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRss -Name $_.Name -Enabled $true -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRss -Name $_.Name -Enabled $false -ErrorAction SilentlyContinue }"),
+            Ps(nic_each(r#"$r = Get-NetAdapterRss -Name $a.Name -ErrorAction SilentlyContinue; if (-not $r) { continue }; $n++; if (-not $r.Enabled) { Enable-NetAdapterRss -Name $a.Name; "OO-REVERT:Disable-NetAdapterRss -Name '$nm' -ErrorAction SilentlyContinue"; $ch++ }"#), ""),
         ]),
         t("enable-nic-offloads", "network", LO, NR, "Ativar Network Offloads (Checksum/LSO)", "A placa de rede calcula checksums e segmenta pacotes, aliviando a CPU.", None, vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { Set-NetAdapterChecksumOffload -Name $_.Name -TcpIPv4Enabled RxTxEnabled -ErrorAction Stop } catch {}; try { Set-NetAdapterLso -Name $_.Name -IPv4Enabled $true -ErrorAction Stop } catch {} }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { Set-NetAdapterLso -Name $_.Name -IPv4Enabled $false -ErrorAction Stop } catch {} }"),
+            Ps(nic_each(r#"$c = Get-NetAdapterChecksumOffload -Name $a.Name -ErrorAction SilentlyContinue; if ($c) { $n++; $old = [string]$c.TcpIPv4Enabled; if ($old -ne 'RxTxEnabled') { Set-NetAdapterChecksumOffload -Name $a.Name -TcpIPv4Enabled RxTxEnabled; "OO-REVERT:Set-NetAdapterChecksumOffload -Name '$nm' -TcpIPv4Enabled $old -ErrorAction SilentlyContinue"; $ch++ } }; $l = Get-NetAdapterLso -Name $a.Name -ErrorAction SilentlyContinue; if ($l) { $n++; if (-not $l.IPv4Enabled) { Set-NetAdapterLso -Name $a.Name -IPv4Enabled $true; "OO-REVERT:Set-NetAdapterLso -Name '$nm' -IPv4Enabled `$false -ErrorAction SilentlyContinue"; $ch++ } }"#), ""),
         ]),
         t("optimize-nic-receive-buffers", "network", MD, NR, "Otimizar buffers de recebimento da placa de rede", "Aumenta os buffers de recebimento ao máximo que o driver aceita, evitando perda de pacotes.", Some("Usa um pouco mais de memória do sistema."), vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { $p = Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -ErrorAction SilentlyContinue; if ($p) { $max = ($p.ValidRegistryValues | Measure-Object -Maximum).Maximum; if ($max) { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -RegistryValue $max } } }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { try { $d = (Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword 'ReceiveBuffers' -ErrorAction Stop).DisplayName; Reset-NetAdapterAdvancedProperty -Name $_.Name -DisplayName $d -ErrorAction Stop } catch {} }"),
+            Ps(nic_adv("ReceiveBuffers", "$(if ($p.ValidRegistryValues) { ($p.ValidRegistryValues | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum } else { $p.NumericParameterMaxValue })"), ""),
         ]),
         t("enable-nic-rsc", "network", LO, NR, "Ativar Receive Segment Coalescing (RSC)", "Junta pacotes recebidos em blocos maiores, reduzindo o trabalho da CPU.", None, vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRsc -Name $_.Name -IPv4Enabled $true -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterRsc -Name $_.Name -IPv4Enabled $false -ErrorAction SilentlyContinue }"),
+            Ps(nic_each(r#"$r = Get-NetAdapterRsc -Name $a.Name -ErrorAction SilentlyContinue; if (-not $r) { continue }; $n++; if (-not $r.IPv4Enabled) { Set-NetAdapterRsc -Name $a.Name -IPv4Enabled $true; "OO-REVERT:Set-NetAdapterRsc -Name '$nm' -IPv4Enabled `$false -ErrorAction SilentlyContinue"; $ch++ }"#), ""),
         ]),
         t("reduce-nic-interrupt-moderation", "network", MD, NR, "Reduzir latência da placa de rede (Interrupt Moderation)", "A placa avisa a CPU a cada pacote em vez de agrupar, o que reduz a latência.", Some("Aumenta o uso de CPU em downloads grandes."), vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*InterruptModeration' -RegistryValue 0 -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*InterruptModeration' -RegistryValue 1 -ErrorAction SilentlyContinue }"),
+            Ps(nic_adv("*InterruptModeration", "0"), ""),
         ]),
         t("disable-nic-power-saving", "network", MD, NR, "Desativar economia de energia da placa de rede", "O Windows deixa de desligar a placa de rede para economizar energia.", Some("Em notebooks a bateria dura um pouco menos."), vec![
-            Ps("Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Disable-NetAdapterPowerManagement -Name $_.Name -ErrorAction SilentlyContinue }",
-               "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { Enable-NetAdapterPowerManagement -Name $_.Name -ErrorAction SilentlyContinue }"),
+            Ps(nic_each(r#"$pm = Get-NetAdapterPowerManagement -Name $a.Name -ErrorAction SilentlyContinue; if (-not $pm -or [string]$pm.AllowComputerToTurnOffDevice -eq 'Unsupported') { continue }; $n++; if ([string]$pm.AllowComputerToTurnOffDevice -eq 'Enabled') { Set-NetAdapterPowerManagement -Name $a.Name -AllowComputerToTurnOffDevice Disabled; "OO-REVERT:Set-NetAdapterPowerManagement -Name '$nm' -AllowComputerToTurnOffDevice Enabled -ErrorAction SilentlyContinue"; $ch++ }"#), ""),
         ]),
         t("disable-nagle", "network", MD, NR, "Desativar Nagle (TcpAckFrequency + TCPNoDelay)", "Pacotes pequenos saem na hora, sem esperar acumular. Ajuda em jogos online antigos.", Some("Aumenta um pouco o número de pacotes enviados. Jogos modernos já fazem isso sozinhos."), vec![
-            Ps(Box::leak(format!("{PS_NAGLE}Set-ItemProperty -LiteralPath $p -Name TcpAckFrequency -Value 1 -Type DWord; Set-ItemProperty -LiteralPath $p -Name TCPNoDelay -Value 1 -Type DWord }} }}").into_boxed_str()),
-               Box::leak(format!("{PS_NAGLE}Remove-ItemProperty -LiteralPath $p -Name TcpAckFrequency,TCPNoDelay -ErrorAction SilentlyContinue }} }}").into_boxed_str())),
+            Ps(nic_each(r#"$p = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $a.InterfaceGuid; if (-not (Test-Path -LiteralPath $p)) { continue }; $n++; $i = Get-ItemProperty -LiteralPath $p; foreach ($v in 'TcpAckFrequency', 'TCPNoDelay') { $old = $i.$v; if ($old -ne 1) { Set-ItemProperty -LiteralPath $p -Name $v -Value 1 -Type DWord; if ($null -eq $old) { "OO-REVERT:Remove-ItemProperty -LiteralPath '$p' -Name $v -ErrorAction SilentlyContinue" } else { "OO-REVERT:Set-ItemProperty -LiteralPath '$p' -Name $v -Value $old -Type DWord" }; $ch++ } }"#), ""),
         ]),
         t("disable-teredo", "network", LO, NR, "Desativar o Teredo", "Desliga o túnel IPv6 Teredo, que quase ninguém usa e pode atrasar conexões.", None, vec![
             Reg(Hklm, r"SOFTWARE\Policies\Microsoft\Windows\TCPIP\v6Transition", "Teredo_State", Sz("Disabled")),
@@ -307,6 +331,7 @@ pub fn all() -> Vec<Tweak> {
             Reg(Hklm, FS, "NtfsMemoryUsage", Dw(2)),
         ]),
         t("enable-ssd-trim", "storage", LO, NR, "Manter o TRIM do SSD ligado", "Garante que o Windows avise o SSD sobre blocos apagados, mantendo a velocidade de escrita.", None, vec![
+            Reg(Hklm, FS, "DisableDeleteNotification", Dw(0)),
             Reg(Hklm, FS, "DisableDeleteNotify", Dw(0)),
         ]),
         // ---------------- Serviços ----------------
@@ -329,12 +354,10 @@ pub fn all() -> Vec<Tweak> {
         ]),
         // ---------------- Energia ----------------
         t("disable-pcie-power-saving", "power", MD, NR, "Desativar economia de energia do PCI Express", "Desliga o ASPM do PCI Express, evitando atrasos quando a placa de vídeo ou o SSD acordam.", Some("Consumo maior. Em notebooks a bateria dura menos."), vec![
-            Ps("powercfg -setacvalueindex scheme_current sub_pciexpress aspm 0 | Out-Null; powercfg -setactive scheme_current | Out-Null",
-               "powercfg -setacvalueindex scheme_current sub_pciexpress aspm 1 | Out-Null; powercfg -setactive scheme_current | Out-Null"),
+            Ps(pwr("sub_pciexpress", "aspm", 0, false), ""),
         ]),
         t("disable-usb-selective-suspend", "power", LO, NR, "Desativar suspensão seletiva de USB", "As portas USB não são desligadas para economizar energia, o que evita mouse e headset desconectando.", None, vec![
-            Ps("powercfg -setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 | Out-Null; powercfg -setactive scheme_current | Out-Null",
-               "powercfg -setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 1 | Out-Null; powercfg -setactive scheme_current | Out-Null"),
+            Ps(pwr("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", 0, false), ""),
         ]),
         // ---------------- Explorer e Barra de Tarefas ----------------
         t("show-file-extensions", "explorer", LO, NR, "Mostrar extensões de arquivo", "O Explorador mostra o .exe, .pdf e as outras extensões, o que ajuda a reconhecer arquivos perigosos.", None, vec![Reg(Hkcu, ADV, "HideFileExt", Dw(0))]),
@@ -371,7 +394,7 @@ pub fn all() -> Vec<Tweak> {
         t("disable-logon-acrylic-blur", "visual", LO, NR, "Desativar desfoque na tela de login", "A tela de login mostra o papel de parede nítido, sem o efeito de vidro.", None, vec![
             Reg(Hklm, POLSYS, "DisableAcrylicBackgroundOnLogon", Dw(1)),
         ]),
-        t("disable-window-snapping", "visual", LO, NR, "Desativar o encaixe automático de janelas", "Arrastar uma janela até a borda não a encaixa mais automaticamente.", None, vec![
+        t("disable-window-snapping", "visual", LO, LG, "Desativar o encaixe automático de janelas", "Arrastar uma janela até a borda não a encaixa mais automaticamente. Vale depois de sair e entrar de novo na conta.", None, vec![
             Reg(Hkcu, r"Control Panel\Desktop", "WindowArrangementActive", Sz("0")),
         ]),
         t("hide-explorer-home-gallery", "visual", LO, NR, "Remover Início e Galeria do Explorador", "O Explorador abre em Este Computador e perde as entradas Início e Galeria.", None, vec![
@@ -397,19 +420,19 @@ pub fn all() -> Vec<Tweak> {
             Reg(Hkcu, r"Control Panel\Keyboard", "KeyboardDelay", Sz("0")),
             Reg(Hkcu, r"Control Panel\Keyboard", "KeyboardSpeed", Sz("31")),
         ]),
-        t("disable-sticky-keys", "preferences", LO, NR, "Desativar Teclas de Aderência", "Apertar Shift cinco vezes não abre mais o aviso de Teclas de Aderência.", None, vec![
+        t("disable-sticky-keys", "preferences", LO, LG, "Desativar Teclas de Aderência", "Apertar Shift cinco vezes não abre mais o aviso de Teclas de Aderência.", None, vec![
             Reg(Hkcu, r"Control Panel\Accessibility\StickyKeys", "Flags", Sz("506")),
         ]),
         t("numlock-on-startup", "preferences", LO, LG, "Ligar NumLock ao iniciar sessão", "O teclado numérico já começa ligado ao entrar no Windows.", None, vec![
             Reg(Hkcu, r"Control Panel\Keyboard", "InitialKeyboardIndicators", Sz("2")),
         ]),
-        t("skip-lock-screen", "preferences", MD, NR, "Pular a tela de bloqueio", "O Windows vai direto para a senha, sem a tela de bloqueio com imagem.", Some("Você deixa de ver notificações e informações na tela de bloqueio."), vec![
+        t("skip-lock-screen", "preferences", MD, NR, "Pular a tela de bloqueio", "O Windows vai direto para a senha, sem a tela de bloqueio com imagem. Só funciona no Windows Enterprise e Education.", Some("Você deixa de ver notificações e informações na tela de bloqueio."), vec![
             Reg(Hklm, r"SOFTWARE\Policies\Microsoft\Windows\Personalization", "NoLockScreen", Dw(1)),
         ]),
         t("disable-autoplay", "preferences", LO, NR, "Desativar a Reprodução Automática", "Pendrives e discos não abrem nada sozinhos ao serem conectados.", None, vec![
             Reg(Hkcu, r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers", "DisableAutoplay", Dw(1)),
         ]),
-        t("disable-filter-keys", "preferences", LO, NR, "Desativar os atalhos de Teclas de Filtragem e Alternância", "Segurar Shift ou NumLock não abre mais avisos de acessibilidade no meio do jogo.", None, vec![
+        t("disable-filter-keys", "preferences", LO, LG, "Desativar os atalhos de Teclas de Filtragem e Alternância", "Segurar Shift ou NumLock não abre mais avisos de acessibilidade no meio do jogo.", None, vec![
             Reg(Hkcu, r"Control Panel\Accessibility\Keyboard Response", "Flags", Sz("122")),
             Reg(Hkcu, r"Control Panel\Accessibility\ToggleKeys", "Flags", Sz("58")),
         ]),
@@ -480,6 +503,8 @@ pub fn all() -> Vec<Tweak> {
         t("disable-telemetry-tasks", "debloat-privacy", MD, NR, "Desativar tarefas agendadas de telemetria", "Desliga as tarefas agendadas que coletam dados de compatibilidade e uso.", Some("O Windows Update pode demorar mais para oferecer a próxima versão do Windows."), vec![
             Task(r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser"),
             Task(r"\Microsoft\Windows\Application Experience\ProgramDataUpdater"),
+            Task(r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp"),
+            Task(r"\Microsoft\Windows\Application Experience\MareBackup"),
             Task(r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator"),
             Task(r"\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip"),
             Task(r"\Microsoft\Windows\Autochk\Proxy"),
@@ -502,7 +527,10 @@ pub fn all() -> Vec<Tweak> {
             Task(r"\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector"),
             Task(r"\Microsoft\Windows\NetTrace\GatherNetworkInfo"),
         ]),
-        t("disable-device-census", "debloat-privacy", LO, NR, "Desativar o Device Census", "Desliga a tarefa que envia um inventário do seu hardware.", None, vec![Task(r"\Microsoft\Windows\Device Information\Device")]),
+        t("disable-device-census", "debloat-privacy", LO, NR, "Desativar o Device Census", "Desliga a tarefa que envia um inventário do seu hardware.", None, vec![
+            Task(r"\Microsoft\Windows\Device Information\Device"),
+            Task(r"\Microsoft\Windows\Device Information\Device User"),
+        ]),
         t("disable-inventory-collector", "debloat-privacy", LO, NR, "Desativar o inventário de programas", "O Windows para de inventariar e enviar a lista de programas instalados.", None, vec![Reg(Hklm, APPCOMPAT, "DisableInventory", Dw(1))]),
         t("disable-steps-recorder", "debloat-privacy", LO, NR, "Desativar o Gravador de Passos", "Desliga o gravador de passos, que registra cliques e telas.", None, vec![Reg(Hklm, APPCOMPAT, "DisableUAR", Dw(1))]),
         t("disable-cross-device", "debloat-privacy", MD, NR, "Desativar experiências entre dispositivos", "Desliga o compartilhamento de tarefas com o celular e outros PCs.", Some("O Vincular ao Celular e o compartilhamento por proximidade deixam de funcionar."), vec![Reg(Hklm, POLSYS, "EnableCdp", Dw(0))]),
@@ -593,13 +621,13 @@ pub fn all() -> Vec<Tweak> {
         ]),
         // ---------------- Debloat: espaço em disco ----------------
         t("disable-hibernation", "debloat-storage", LO, NR, "Desativar hibernação", "Apaga o arquivo de hibernação e libera alguns GB.", None, vec![
-            Ps("powercfg.exe /hibernate off", "powercfg.exe /hibernate on"),
+            Ps(r#"$h = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' -ErrorAction SilentlyContinue).HibernateEnabled; if ($h -eq 0) { 'OO-ALREADY' } else { powercfg.exe /hibernate off; if ($LASTEXITCODE) { throw 'O powercfg não desligou a hibernação.' }; 'OO-REVERT:powercfg.exe /hibernate on' }"#, ""),
         ]),
         t("storage-sense-disable", "debloat-storage", LO, NR, "Desativar o Assistente de Armazenamento", "O Windows para de apagar arquivos sozinho para liberar espaço.", None, vec![
             Reg(Hkcu, r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy", "01", Dw(0)),
         ]),
         t("reserved-storage-disable", "debloat-storage", MD, NR, "Liberar o Armazenamento Reservado", "Libera os GB que o Windows guarda para atualizações.", Some("Com o disco quase cheio, uma atualização grande pode falhar por falta de espaço."), vec![
-            Ps("Set-WindowsReservedStorageState -State Disabled", "Set-WindowsReservedStorageState -State Enabled"),
+            Ps(r#"$s = [string](Get-WindowsReservedStorageState).ReservedStorageState; if ($s -eq 'Disabled') { 'OO-ALREADY' } else { Set-WindowsReservedStorageState -State Disabled; 'OO-REVERT:Set-WindowsReservedStorageState -State Enabled' }"#, ""),
         ]),
         // ---------------- Debloat: sistema ----------------
         t("disable-smartscreen", "debloat", HI, NR, "Desativar o SmartScreen", "O Windows para de verificar na nuvem os programas baixados antes de abrir.", Some("Você perde um aviso importante contra programas maliciosos baixados da internet."), vec![
@@ -762,3 +790,19 @@ pub const DNS_PROVIDERS: &[(&str, &str, &str)] = &[
     ("DNS0.eu", "193.110.81.0", "185.253.5.0"),
     ("Alternate DNS", "76.76.19.19", "76.223.122.150"),
 ];
+
+#[cfg(test)]
+mod dump {
+    /// Writes every PowerShell apply script to OO_DUMP_DIR, for checking them without applying.
+    #[test]
+    fn dump_scripts() {
+        let Some(dir) = std::env::var_os("OO_DUMP_DIR") else { return };
+        for t in super::all() {
+            for (i, op) in t.ops.iter().enumerate() {
+                if let super::Op::Ps(apply, _) = op {
+                    std::fs::write(std::path::Path::new(&dir).join(format!("{}-{i}.ps1", t.id)), apply).unwrap();
+                }
+            }
+        }
+    }
+}
